@@ -15,18 +15,18 @@
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.9.1",
-    "@prisma/client": "^7.9.1",
+    "@prisma/client": "^7.10.1",
     "@react-pdf/renderer": "^4.9.0",
     "bcryptjs": "^3.0.3",
     "clsx": "^2.1.1",
     "lucide-react": "^1.33.0",
-    "next": "16.3.2",
+    "next": "^16.5.3",
     "pg": "^8.23.0",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "server-only": "^0.0.1",
     "tailwind-merge": "^3.6.0",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.13.0",
@@ -39,8 +39,8 @@
     "@types/react-dom": "^19",
     "dotenv": "^17.4.2",
     "eslint": "^9",
-    "eslint-config-next": "16.3.2",
-    "prisma": "^7.9.1",
+    "eslint-config-next": "^16.5.3",
+    "prisma": "^7.10.1",
     "tailwindcss": "^4",
     "tsx": "^4.23.12",
     "typescript": "^5",
@@ -48,5 +48,12 @@
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
+  },
+  "overrides": {
+    "cross-spawn": "^7.1.1",
+    "vite": "^8.3.7",
+    "fast-uri": "^3.1.9",
+    "js-yaml": "^4.3.2",
+    "source-map-js": "^1.2.2"
   }
 }
