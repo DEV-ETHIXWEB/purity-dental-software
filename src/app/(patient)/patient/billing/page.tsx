@@ -4,6 +4,8 @@ import { PatientBillingView } from "./PatientBillingView";
 import { requirePageRole } from "@/lib/auth/require-portal";
 import { getPatientForUser } from "@/lib/data/patients";
 import { listInvoicesForPatient, patientBillingOverview } from "@/lib/data/billing";
+import { getPracticeDetails } from "@/lib/data/organization";
+import { DEFAULT_CLINIC_TIMEZONE } from "@/lib/datetime";
 
 export const metadata: Metadata = {
   title: "Bills",
@@ -12,12 +14,14 @@ export const metadata: Metadata = {
 
 export default async function PatientBillingPage() {
   const session = await requirePageRole(["PATIENT"]);
+  const practice = await getPracticeDetails(session.user.organizationId);
+  const timeZone = practice?.timezone ?? DEFAULT_CLINIC_TIMEZONE;
   const patient = await getPatientForUser(session.user.id);
   if (!patient) notFound();
 
   const [myInvoices, overview] = await Promise.all([
     listInvoicesForPatient(session.user.organizationId, patient.id),
-    patientBillingOverview(session.user.organizationId, patient.id),
+    patientBillingOverview(session.user.organizationId, patient.id, timeZone),
   ]);
   if (!overview) notFound();
 
@@ -30,7 +34,7 @@ export default async function PatientBillingPage() {
         </p>
       </div>
 
-      <PatientBillingView initialInvoices={myInvoices} overview={overview} />
+      <PatientBillingView initialInvoices={myInvoices} overview={overview} practicePhone={practice?.phone} />
     </div>
   );
 }

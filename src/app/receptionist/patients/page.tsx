@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import { ReceptionistPatientsView } from "@/components/receptionist/ReceptionistPatientsView";
-import { requirePageRole } from "@/lib/auth/require-portal";
-import { listPatients } from "@/lib/data/patients";
+import { requirePagePermission } from "@/lib/auth/require-portal";
+import { hasPermission } from "@/lib/auth/permissions";
+import { assignedProviders, listPatients } from "@/lib/data/patients";
 
 export const metadata: Metadata = {
   title: "Patients",
@@ -11,9 +12,22 @@ export const metadata: Metadata = {
 export default async function ReceptionistPatientsPage({
   searchParams,
 }: PageProps<"/receptionist/patients">) {
-  const session = await requirePageRole(["RECEPTIONIST", "ADMIN"]);
+  const session = await requirePagePermission("patients.view", ["RECEPTIONIST", "ADMIN"]);
   const patients = await listPatients(session.user.organizationId);
-  const { q } = await searchParams;
+  const [providers, { q }] = await Promise.all([
+    assignedProviders(
+      session.user.organizationId,
+      patients.map((p) => p.id),
+    ),
+    searchParams,
+  ]);
 
-  return <ReceptionistPatientsView patients={patients} initialQuery={typeof q === "string" ? q : undefined} />;
+  return (
+    <ReceptionistPatientsView
+      patients={patients}
+      initialQuery={typeof q === "string" ? q : undefined}
+      providers={providers}
+      canRegister={hasPermission(session.user, "patients.register")}
+    />
+  );
 }

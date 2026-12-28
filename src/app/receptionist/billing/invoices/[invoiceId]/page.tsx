@@ -5,24 +5,18 @@ import { ArrowLeft } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
 import { InvoiceStatusBadge } from "@/components/dentist/InvoiceStatusBadge";
 import { SendInvoiceReminderButton } from "@/components/dentist/SendInvoiceReminderButton";
-import {
-  TableContainer,
-  Table,
-  TableHead,
-  TableBody,
-  TableRow,
-  TableHeaderCell,
-  TableCell,
-} from "@/components/ui/Table";
-import { requirePageRole } from "@/lib/auth/require-portal";
+import { InvoiceLineItemsTable } from "@/components/dentist/InvoiceLineItemsTable";
+import { requirePagePermission } from "@/lib/auth/require-portal";
 import { getInvoiceById } from "@/lib/data/billing";
 import { formatCentsAsCurrency, invoiceNumber } from "@/lib/billing-format";
 import { patientFullName } from "@/lib/patient-format";
+import { clinicTimeZone } from "@/lib/data/organization";
+import { formatClinicDate } from "@/lib/datetime";
 
 export async function generateMetadata({
   params,
 }: PageProps<"/receptionist/billing/invoices/[invoiceId]">): Promise<Metadata> {
-  const session = await requirePageRole(["RECEPTIONIST", "ADMIN"]);
+  const session = await requirePagePermission("billing.view", ["RECEPTIONIST", "ADMIN"]);
   const { invoiceId } = await params;
   const invoice = await getInvoiceById(session.user.organizationId, invoiceId);
   return {
@@ -34,7 +28,8 @@ export async function generateMetadata({
 export default async function ReceptionistInvoiceDetailPage({
   params,
 }: PageProps<"/receptionist/billing/invoices/[invoiceId]">) {
-  const session = await requirePageRole(["RECEPTIONIST", "ADMIN"]);
+  const session = await requirePagePermission("billing.view", ["RECEPTIONIST", "ADMIN"]);
+  const timeZone = await clinicTimeZone(session.user.organizationId);
   const { invoiceId } = await params;
   const invoice = await getInvoiceById(session.user.organizationId, invoiceId);
   if (!invoice) notFound();
@@ -74,34 +69,7 @@ export default async function ReceptionistInvoiceDetailPage({
             <CardTitle>Line Items</CardTitle>
           </CardHeader>
           <CardContent>
-            <TableContainer>
-              <Table>
-                <TableHead>
-                  <TableRow>
-                    <TableHeaderCell>Description</TableHeaderCell>
-                    <TableHeaderCell>Code</TableHeaderCell>
-                    <TableHeaderCell>Qty</TableHeaderCell>
-                    <TableHeaderCell>Unit Price</TableHeaderCell>
-                    <TableHeaderCell>Amount</TableHeaderCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {invoice.lineItems.map((item) => (
-                    <TableRow key={item.id}>
-                      <TableCell className="text-text-primary">{item.description}</TableCell>
-                      <TableCell className="text-text-secondary">{item.procedureCode}</TableCell>
-                      <TableCell className="text-text-secondary">{item.quantity}</TableCell>
-                      <TableCell className="text-text-secondary">
-                        {formatCentsAsCurrency(item.unitPriceCents)}
-                      </TableCell>
-                      <TableCell className="font-medium text-text-primary">
-                        {formatCentsAsCurrency(item.unitPriceCents * item.quantity)}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </TableContainer>
+            <InvoiceLineItemsTable items={invoice.lineItems} column="code" />
           </CardContent>
         </Card>
 
@@ -113,13 +81,13 @@ export default async function ReceptionistInvoiceDetailPage({
             <div className="flex justify-between">
               <span className="text-text-secondary">Issued</span>
               <span className="text-text-primary">
-                {invoice.issuedAt.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
+                {formatClinicDate(invoice.issuedAt, timeZone)}
               </span>
             </div>
             <div className="flex justify-between">
               <span className="text-text-secondary">Due</span>
               <span className="text-text-primary">
-                {invoice.dueAt.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
+                {formatClinicDate(invoice.dueAt, timeZone)}
               </span>
             </div>
             <div className="h-px bg-border" />

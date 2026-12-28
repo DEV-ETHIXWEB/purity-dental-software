@@ -1,9 +1,13 @@
 import type { ReactNode } from "react";
 import { PortalShell } from "@/components/shell/PortalShell";
+import { PermissionsProvider } from "@/components/auth/Permissions";
 import { dentistShellConfig } from "@/components/shell/nav-config";
 import { requirePortalRole } from "@/lib/auth/require-portal";
+import { hasPermission, permissionListFor } from "@/lib/auth/permissions";
 import { listFollowUps } from "@/lib/data/patients";
 import { staffNotifications } from "@/lib/data/notifications";
+import { getOrganization } from "@/lib/data/organization";
+import { DEFAULT_CLINIC_TIMEZONE } from "@/lib/datetime";
 
 // Authoritative auth/RBAC gate for the Dentist portal (root-level route
 // group). `src/middleware.ts` already redirects unauthenticated requests
@@ -17,23 +21,33 @@ export default async function DentistPortalLayout({
   children: ReactNode;
 }) {
   const session = await requirePortalRole("DENTIST");
-  const [followUps, notifications] = await Promise.all([
+  const [followUps, notifications, organization] = await Promise.all([
     listFollowUps(session.user.organizationId, 1),
     staffNotifications(session.user.organizationId, {
       patientsHref: "/patients",
-      billingHref: "/billing",
+      // An overdue-invoice row links into Billing, which needs `billing.view`.
+      billingHref: hasPermission(session.user, "billing.view") ? "/billing" : undefined,
     }),
+    getOrganization(session.user.organizationId),
   ]);
 
   return (
-    <PortalShell
-      {...dentistShellConfig(
-        { name: session.user.name, avatarUrl: session.user.avatarUrl ?? undefined, role: "Dentist" },
-        followUps.length > 0 || notifications.some((n) => n.unread),
-        notifications,
-      )}
-    >
-      {children}
-    </PortalShell>
+    /*
+     * What this viewer may do, for the Client Components that render
+     * the controls. Here rather than inside `PortalShell` because the
+     * patient portal shares that shell and holds no staff permissions.
+     */
+    <PermissionsProvider permissions={permissionListFor(session.user)}>
+      <PortalShell
+        {...dentistShellConfig(
+          { name: session.user.name, avatarUrl: session.user.avatarUrl ?? undefined, role: "Dentist", presence: session.user.presence },
+          organization?.timezone ?? DEFAULT_CLINIC_TIMEZONE,
+          followUps.length > 0 || notifications.some((n) => n.unread),
+          notifications,
+        )}
+      >
+        {children}
+      </PortalShell>
+    </PermissionsProvider>
   );
 }

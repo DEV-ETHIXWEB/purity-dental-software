@@ -11,6 +11,7 @@ import type { ShellConfig, ShellNotification, ShellUser } from "./types";
  */
 export function dentistShellConfig(
   user: ShellUser,
+  timeZone: string,
   hasUnreadNotifications = false,
   notifications: ShellNotification[] = [],
 ): ShellConfig {
@@ -19,31 +20,33 @@ export function dentistShellConfig(
     navItems: [
       { href: "/dashboard", label: "Dashboard", icon: "dashboard" },
       { href: "/schedule", label: "My Schedule", icon: "schedule" },
-      { href: "/patients", label: "Patients", icon: "patients" },
-      { href: "/billing", label: "Billing", icon: "billing" },
+      { href: "/patients", label: "Patients", icon: "patients", permission: "patients.view" },
+      { href: "/billing", label: "Billing", icon: "billing", permission: "billing.view" },
       { href: "/settings", label: "Settings", icon: "settings" },
     ],
     user,
-    searchPlaceholder: "Search patients by name, email, or phone…",
-    primaryAction: { label: "New Appointment", icon: "plus", href: "/schedule" },
+    searchPlaceholder: "Search patients…",
+    primaryAction: { label: "New Appointment", icon: "plus", href: "/schedule?book=1", permission: "schedule.manage" },
     // Settings is deliberately absent, matching the Patient portal: it's one
     // tap away in the top bar's avatar menu, and a further tab would squeeze
     // the rest. Labels are shortened for a 5-up bar on a 375px screen.
     bottomNavItems: [
       { href: "/dashboard", label: "Home", icon: "dashboard" },
       { href: "/schedule", label: "Schedule", icon: "schedule" },
-      { href: "/patients", label: "Patients", icon: "patients" },
-      { href: "/billing", label: "Billing", icon: "billing" },
+      { href: "/patients", label: "Patients", icon: "patients", permission: "patients.view" },
+      { href: "/billing", label: "Billing", icon: "billing", permission: "billing.view" },
     ],
     patientsHref: "/patients",
     profileHref: "/settings",
     hasUnreadNotifications,
     notifications,
+    timeZone,
   };
 }
 
 export function hygienistShellConfig(
   user: ShellUser,
+  timeZone: string,
   hasUnreadNotifications = false,
   notifications: ShellNotification[] = [],
 ): ShellConfig {
@@ -52,29 +55,30 @@ export function hygienistShellConfig(
     navItems: [
       { href: "/hygienist/dashboard", label: "Dashboard", icon: "dashboard" },
       { href: "/hygienist/schedule", label: "Schedule", icon: "schedule" },
-      { href: "/hygienist/patients", label: "Patients", icon: "patients" },
-      { href: "/hygienist/messages", label: "Messages", icon: "messages" },
-      { href: "/hygienist/billing", label: "Billing", icon: "billing" },
+      { href: "/hygienist/patients", label: "Patients", icon: "patients", permission: "patients.view" },
+      { href: "/hygienist/messages", label: "Messages", icon: "messages", permission: "messaging.reply" },
+      { href: "/hygienist/billing", label: "Billing", icon: "billing", permission: "billing.view" },
       { href: "/hygienist/settings", label: "Settings", icon: "settings" },
     ],
     user,
-    searchPlaceholder: "Search patients by name, email, or phone…",
-    primaryAction: { label: "New Appointment", icon: "plus", href: "/hygienist/schedule" },
+    searchPlaceholder: "Search patients…",
+    primaryAction: { label: "New Appointment", icon: "plus", href: "/hygienist/schedule?book=1", permission: "schedule.manage" },
     // Settings is deliberately absent, matching the Patient portal: it's one
     // tap away in the top bar's avatar menu, and a further tab would squeeze
     // the rest. Labels are shortened for a 5-up bar on a 375px screen.
     bottomNavItems: [
       { href: "/hygienist/dashboard", label: "Home", icon: "dashboard" },
       { href: "/hygienist/schedule", label: "Schedule", icon: "schedule" },
-      { href: "/hygienist/patients", label: "Patients", icon: "patients" },
-      { href: "/hygienist/messages", label: "Messages", icon: "messages" },
-      { href: "/hygienist/billing", label: "Billing", icon: "billing" },
+      { href: "/hygienist/patients", label: "Patients", icon: "patients", permission: "patients.view" },
+      { href: "/hygienist/messages", label: "Messages", icon: "messages", permission: "messaging.reply" },
+      { href: "/hygienist/billing", label: "Billing", icon: "billing", permission: "billing.view" },
     ],
     patientsHref: "/hygienist/patients",
     profileHref: "/hygienist/settings",
     messagesHref: "/hygienist/messages",
     hasUnreadNotifications,
     notifications,
+    timeZone,
   };
 }
 
@@ -85,6 +89,7 @@ export function hygienistShellConfig(
  */
 export function receptionistShellConfig(
   user: ShellUser,
+  timeZone: string,
   hasUnreadNotifications = false,
   notifications: ShellNotification[] = [],
 ): ShellConfig {
@@ -93,17 +98,18 @@ export function receptionistShellConfig(
     navItems: [
       { href: "/receptionist/dashboard", label: "Dashboard", icon: "dashboard" },
       { href: "/receptionist/schedule", label: "Schedule", icon: "schedule" },
-      { href: "/receptionist/patients", label: "Patients", icon: "patients" },
-      { href: "/receptionist/providers", label: "Team", icon: "userPlus" },
-      { href: "/receptionist/billing", label: "Billing", icon: "billing" },
+      { href: "/receptionist/patients", label: "Patients", icon: "patients", permission: "patients.view" },
+      { href: "/receptionist/providers", label: "Team", icon: "team", permission: "providers.manage" },
+      { href: "/receptionist/billing", label: "Billing", icon: "billing", permission: "billing.view" },
       { href: "/receptionist/settings", label: "Settings", icon: "settings" },
     ],
     user,
-    searchPlaceholder: "Search patients by name, email, or phone…",
+    searchPlaceholder: "Search patients…",
     primaryAction: {
       label: "Register Patient",
       icon: "userPlus",
       href: "/receptionist/patients/new",
+      permission: "patients.register",
     },
     patientsHref: "/receptionist/patients",
     // Settings is deliberately absent, matching the Patient portal: it's one
@@ -112,13 +118,14 @@ export function receptionistShellConfig(
     bottomNavItems: [
       { href: "/receptionist/dashboard", label: "Home", icon: "dashboard" },
       { href: "/receptionist/schedule", label: "Schedule", icon: "schedule" },
-      { href: "/receptionist/patients", label: "Patients", icon: "patients" },
-      { href: "/receptionist/providers", label: "Team", icon: "userPlus" },
-      { href: "/receptionist/billing", label: "Billing", icon: "billing" },
+      { href: "/receptionist/patients", label: "Patients", icon: "patients", permission: "patients.view" },
+      { href: "/receptionist/providers", label: "Team", icon: "team", permission: "providers.manage" },
+      { href: "/receptionist/billing", label: "Billing", icon: "billing", permission: "billing.view" },
     ],
     profileHref: "/receptionist/settings",
     hasUnreadNotifications,
     notifications,
+    timeZone,
   };
 }
 
@@ -131,6 +138,7 @@ export function receptionistShellConfig(
  */
 export function patientShellConfig(
   user: ShellUser,
+  timeZone: string,
   hasUnreadNotifications = false,
   notifications: ShellNotification[] = [],
 ): ShellConfig {
@@ -165,5 +173,50 @@ export function patientShellConfig(
     messagesHref: "/patient/messages",
     hasUnreadNotifications,
     notifications,
+    timeZone,
+  };
+}
+
+/**
+ * Admin portal shell.
+ *
+ * Admins previously had no portal of their own and were routed into the
+ * Dentist one, which showed them a clinician's day rather than the practice.
+ * This is theirs: staff, permissions, activity and practice settings.
+ *
+ * No `primaryAction` — the useful "new" here is a staff member, which lives
+ * on the Staff page next to the list it adds to, and a top-bar shortcut to
+ * it would be the only thing that button ever did.
+ */
+export function adminShellConfig(
+  user: ShellUser,
+  timeZone: string,
+  hasUnreadNotifications = false,
+  notifications: ShellNotification[] = [],
+): ShellConfig {
+  return {
+    homeHref: "/admin/dashboard",
+    navItems: [
+      { href: "/admin/dashboard", label: "Overview", icon: "dashboard" },
+      { href: "/admin/staff", label: "Staff", icon: "team", permission: "staff.manage" },
+      { href: "/admin/audit", label: "Activity", icon: "care", permission: "audit.view" },
+      { href: "/admin/practice", label: "Practice", icon: "billing", permission: "practice.manage" },
+      { href: "/admin/settings", label: "Settings", icon: "settings" },
+    ],
+    user,
+    searchPlaceholder: "Search staff by name or email…",
+    // The top bar's search submits here as `?q=`, which the Staff page reads
+    // — and it doubles as the notification bell's fallback target.
+    patientsHref: "/admin/staff",
+    bottomNavItems: [
+      { href: "/admin/dashboard", label: "Overview", icon: "dashboard" },
+      { href: "/admin/staff", label: "Staff", icon: "team", permission: "staff.manage" },
+      { href: "/admin/audit", label: "Activity", icon: "care", permission: "audit.view" },
+      { href: "/admin/practice", label: "Practice", icon: "billing", permission: "practice.manage" },
+    ],
+    profileHref: "/admin/settings",
+    hasUnreadNotifications,
+    notifications,
+    timeZone,
   };
 }

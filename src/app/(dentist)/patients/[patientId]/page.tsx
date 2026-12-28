@@ -13,16 +13,17 @@ import { ToothChart } from "@/components/dentist/ToothChart";
 import { PatientDocumentsPanel } from "@/components/dentist/PatientDocumentsPanel";
 import { PatientPrescriptionsPanel } from "@/components/dentist/PatientPrescriptionsPanel";
 import { PatientConsentFormsPanel } from "@/components/dentist/PatientConsentFormsPanel";
-import { requirePageRole } from "@/lib/auth/require-portal";
+import { requirePagePermission } from "@/lib/auth/require-portal";
 import { getPatientById } from "@/lib/data/patients";
 import { patientFullName } from "@/lib/patient-format";
 import { treatmentPlanForPatient, perioChartForPatient } from "@/lib/data/treatment";
 import { patientRecords } from "@/lib/data/clinical-records";
+import { clinicTimeZone } from "@/lib/data/organization";
 
 export async function generateMetadata({
   params,
 }: PageProps<"/patients/[patientId]">): Promise<Metadata> {
-  const session = await requirePageRole(["DENTIST", "ADMIN"]);
+  const session = await requirePagePermission("patients.view", ["DENTIST", "ADMIN"]);
   const { patientId } = await params;
   const patient = await getPatientById(session.user.organizationId, patientId);
   return {
@@ -38,7 +39,8 @@ const PANEL_HEADING = "text-[15px] font-semibold tracking-tight text-text-primar
 export default async function PatientProfilePage({
   params,
 }: PageProps<"/patients/[patientId]">) {
-  const session = await requirePageRole(["DENTIST", "ADMIN"]);
+  const session = await requirePagePermission("patients.view", ["DENTIST", "ADMIN"]);
+  const timeZone = await clinicTimeZone(session.user.organizationId);
   const { patientId } = await params;
   const patient = await getPatientById(session.user.organizationId, patientId);
   if (!patient) notFound();
@@ -87,7 +89,7 @@ export default async function PatientProfilePage({
        * still its own editable section — `divide-x` just makes the seams
        * read as columns instead of boxes.
        */}
-      <Card className="animate-rise-in stagger-0 grid grid-cols-1 divide-y divide-border transition-shadow duration-300 ease-out hover:shadow-card-hover lg:grid-cols-3 lg:divide-x lg:divide-y-0">
+      <Card className="animate-rise-in stagger-0 grid grid-cols-1 divide-y divide-border transition-shadow duration-300 ease-out hover:shadow-card-hover xl:grid-cols-3 xl:divide-x xl:divide-y-0">
         <PatientProfileHeader patient={patient} canLogTreatment variant="section" />
         <ContactDetailsCard patient={patient} canEdit />
         <BillingDetailsCard patient={patient} canEdit />
@@ -108,18 +110,18 @@ export default async function PatientProfilePage({
             {/* Overview: the three things a clinician wants before picking up
                 a handpiece, side by side, each linking through to its tab. */}
             <TabsContent value="overview" className="min-h-72">
-              <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">
-                <section className="animate-rise-in stagger-1 flex flex-col gap-3">
+              <div className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-5">
+                <section className="animate-rise-in stagger-1 flex flex-col gap-3 md:col-span-2 xl:col-span-1">
                   <h3 className={PANEL_HEADING}>Medical History</h3>
                   <div>{medicalHistory}</div>
                 </section>
 
-                <section className="animate-rise-in stagger-2 flex flex-col gap-3 lg:col-span-2">
+                <section className="animate-rise-in stagger-2 flex flex-col gap-3 xl:col-span-2">
                   <div className="flex items-center justify-between gap-3">
                     <h3 className={PANEL_HEADING}>Treatment Plan</h3>
                     <TabLink
                       value="treatment-plan"
-                      className="group/link inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] text-sm font-medium text-[var(--color-brand-blue-text)] hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-blue)]"
+                      className="touch-link group/link gap-1.5 rounded-[var(--radius-sm)] text-sm font-medium text-[var(--color-brand-blue-text)] hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-blue)]"
                     >
                       Open plan
                       <ArrowRight
@@ -131,20 +133,20 @@ export default async function PatientProfilePage({
                   <TreatmentPlanTable items={treatmentPlan} />
                 </section>
 
-                <section className="animate-rise-in stagger-3 flex flex-col gap-3 lg:col-span-2">
+                <section className="animate-rise-in stagger-3 flex flex-col gap-3 xl:col-span-2">
                   <div className="flex items-center justify-between gap-3">
                     <h3 className={PANEL_HEADING}>Perio chart</h3>
                     <TabLink
                       value="documents"
-                      className="rounded-[var(--radius-sm)] text-sm font-medium text-[var(--color-brand-blue-text)] hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-blue)]"
+                      className="touch-link rounded-[var(--radius-sm)] text-sm font-medium text-[var(--color-brand-blue-text)] hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-blue)]"
                     >
                       {records.documents.length} docs · {records.prescriptions.length} Rx
                     </TabLink>
                   </div>
-                  <PerioChartCard entry={perioEntry} />
+                  <PerioChartCard entry={perioEntry} timeZone={timeZone} />
                   <TabLink
                     value="perio-chart"
-                    className="group/link inline-flex items-center gap-1.5 self-start rounded-[var(--radius-sm)] text-sm font-medium text-[var(--color-brand-blue-text)] hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-blue)]"
+                    className="touch-link group/link gap-1.5 self-start rounded-[var(--radius-sm)] text-sm font-medium text-[var(--color-brand-blue-text)] hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-blue)]"
                   >
                     Open perio chart
                     <ArrowRight
@@ -165,7 +167,7 @@ export default async function PatientProfilePage({
             </TabsContent>
 
             <TabsContent value="perio-chart" className="min-h-72">
-              <PerioChartCard entry={perioEntry} />
+              <PerioChartCard entry={perioEntry} timeZone={timeZone} />
             </TabsContent>
 
             <TabsContent value="documents" className="min-h-72">

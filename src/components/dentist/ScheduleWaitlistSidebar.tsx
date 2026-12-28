@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { patientFullName } from "@/lib/patient-format";
 import type { WaitlistEntryWithPatient } from "@/lib/data/waitlist";
+import { writeDragPayload } from "@/components/dentist/schedule-dnd";
 
 export interface ScheduleWaitlistSidebarProps {
   entries: WaitlistEntryWithPatient[];
@@ -31,7 +32,7 @@ const STAGGER = ["stagger-0", "stagger-1", "stagger-2", "stagger-3", "stagger-4"
 export function ScheduleWaitlistSidebar({ entries, bookingId, onBook }: ScheduleWaitlistSidebarProps) {
   return (
     <div>
-      <div className="mb-1 flex items-center justify-between gap-2">
+      <div className="mb-3 flex items-center justify-between gap-2">
         <h2 className="text-sm font-semibold text-text-primary">Open Time / ASAP</h2>
         {entries.length > 0 && (
           <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-info-bg px-1.5 text-xs font-semibold text-[var(--color-brand-blue-text)]">
@@ -39,11 +40,6 @@ export function ScheduleWaitlistSidebar({ entries, bookingId, onBook }: Schedule
           </span>
         )}
       </div>
-      {entries.length > 0 && (
-        <p className="mb-3 text-xs text-text-secondary">
-          Drag a patient onto an open slot to fill a cancellation.
-        </p>
-      )}
       {entries.length === 0 ? (
         <p className="text-sm text-text-secondary">No patients waiting for an opening.</p>
       ) : (
@@ -51,25 +47,31 @@ export function ScheduleWaitlistSidebar({ entries, bookingId, onBook }: Schedule
           {entries.map((entry, i) => {
             const name = patientFullName(entry.patient);
             const isBooking = bookingId === entry.id;
+            // `onBook` is only supplied to someone who may book (`schedule.manage`),
+            // and a drag with nothing to accept it is a grab cursor that goes nowhere.
+            const canDrag = Boolean(onBook);
             return (
               <li
                 key={entry.id}
-                draggable
-                onDragStart={(e) => {
-                  e.dataTransfer.setData("text/plain", entry.patientId);
-                  e.dataTransfer.effectAllowed = "copy";
-                }}
+                draggable={canDrag}
+                // The waitlist entry id, not the patient id: the drop target
+                // books this specific request, and the action re-reads the
+                // patient from the entry rather than trusting the wire.
+                onDragStart={(e) => writeDragPayload(e.dataTransfer, { kind: "waitlist", id: entry.id })}
                 className={cn(
-                  "animate-rise-in group/entry cursor-grab rounded-[var(--radius-md)] border border-border bg-surface p-3 shadow-card active:cursor-grabbing",
+                  "animate-rise-in group/entry rounded-[var(--radius-md)] border border-border bg-surface p-3 shadow-card",
+                  canDrag && "cursor-grab active:cursor-grabbing",
                   "transition-all duration-200 ease-out hover:-translate-y-0.5 hover:border-border-strong hover:shadow-card-hover motion-reduce:hover:translate-y-0",
                   STAGGER[i] ?? "stagger-7",
                 )}
               >
                 <div className="flex min-w-0 items-center gap-3">
-                  <GripVertical
-                    className="h-4 w-4 shrink-0 text-text-secondary/50 transition-colors duration-200 ease-out group-hover/entry:text-text-secondary"
-                    aria-hidden="true"
-                  />
+                  {canDrag && (
+                    <GripVertical
+                      className="h-4 w-4 shrink-0 text-text-secondary/50 transition-colors duration-200 ease-out group-hover/entry:text-text-secondary"
+                      aria-hidden="true"
+                    />
+                  )}
                   <Avatar name={name} src={entry.patient.photoUrl} size="sm" />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium text-text-primary">{name}</p>

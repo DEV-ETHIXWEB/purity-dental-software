@@ -10,6 +10,9 @@ import { cn } from "@/lib/cn";
 import { addPrescription, setPrescriptionStatus } from "@/lib/actions/clinical-records";
 import type { PrescriptionWithPrescriber } from "@/lib/data/clinical-records";
 import type { PrescriptionStatus } from "@/generated/prisma/client";
+import { formatClinicDate } from "@/lib/datetime";
+import { useClinicTimeZone } from "@/components/shell/ClinicTimeZone";
+import { useCan } from "@/components/auth/Permissions";
 
 export interface PatientPrescriptionsPanelProps {
   patientId: string;
@@ -38,10 +41,20 @@ const FIELD_CLASSES =
 export function PatientPrescriptionsPanel({
   patientId,
   prescriptions,
-  canManage = true,
+  canManage,
 }: PatientPrescriptionsPanelProps) {
+  /*
+   * `canManage` was optional with a `true` default and no caller ever
+   * passed it, so these panels always offered their write controls. It now
+   * falls back to the permission behind the actions they call rather than
+   * to "yes"; an explicit prop still wins, which is what a caller that
+   * wants a read-only copy of the panel needs.
+   */
+  const can = useCan();
+  const mayManage = canManage ?? can("clinical.manage");
   const router = useRouter();
   const [adding, setAdding] = useState(false);
+  const timeZone = useClinicTimeZone();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
@@ -91,7 +104,7 @@ export function PatientPrescriptionsPanel({
           Prescriptions
           <span className="ml-2 text-sm font-normal text-text-secondary">Meds and products</span>
         </h3>
-        {canManage && (
+        {mayManage && (
           <Button
             variant="outline"
             size="sm"
@@ -108,7 +121,7 @@ export function PatientPrescriptionsPanel({
         )}
       </div>
 
-      {adding && canManage && (
+      {adding && mayManage && (
         <form
           onSubmit={handleAdd}
           className="animate-scale-in flex flex-col gap-3 rounded-[var(--radius-lg)] border border-border bg-surface-muted/50 p-4"
@@ -193,13 +206,13 @@ export function PatientPrescriptionsPanel({
                 </p>
                 <p className="truncate text-xs text-text-secondary">
                   {rx.prescriber?.name ? `${rx.prescriber.name} · ` : ""}
-                  {rx.prescribedAt.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
+                  {formatClinicDate(rx.prescribedAt, timeZone)}
                 </p>
               </div>
               <Badge tone={STATUS_TONE[rx.status]} className="shrink-0">
                 {STATUS_LABEL[rx.status]}
               </Badge>
-              {canManage && rx.status === "ACTIVE" && (
+              {mayManage && rx.status === "ACTIVE" && (
                 <div className="flex shrink-0 gap-1">
                   <button
                     type="button"

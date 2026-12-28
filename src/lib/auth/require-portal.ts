@@ -2,6 +2,7 @@ import "server-only";
 import { redirect } from "next/navigation";
 import { getCurrentSession, dashboardPathForRole } from "@/lib/auth/session";
 import type { UserRole } from "@/generated/prisma/client";
+import { hasPermission, type PermissionKey } from "@/lib/auth/permissions";
 
 /**
  * Layout-level portal gate: resolves the real (DB-backed) session and
@@ -57,6 +58,49 @@ export async function requirePageRole(allowedRoles: UserRole[]) {
   }
 
   if (!allowedRoles.includes(session.user.role)) {
+    redirect(dashboardPathForRole(session.user.role));
+  }
+
+  return session;
+}
+
+/**
+ * Page-level permission gate — the `requirePermission` counterpart to
+ * `requirePageRole`.
+ *
+ * Same redirect-don't-throw rule as `requirePageRole`: someone who has had a
+ * permission revoked has made a navigation mistake, not triggered a crash,
+ * so they go to their own dashboard rather than an error boundary.
+ *
+ * Use this on any page whose actions are permission-gated, otherwise the
+ * page renders controls that every click will refuse.
+ *
+ * `allowedRoles` is kept alongside the permission rather than replaced by
+ * it. A permission answers "may this person do the thing", not "does this
+ * person belong in this portal" — a dentist holds `patients.view` but has
+ * no business on the Hygienist portal's copy of the patients list. The
+ * portal layout would redirect them anyway; checking both here means the
+ * page does not quietly depend on that.
+ *
+ * Never gate a portal's own dashboard with this. The redirect target IS
+ * that dashboard, so a viewer who fails the check would be redirected to
+ * the page that redirects them.
+ */
+export async function requirePagePermission(
+  permission: PermissionKey,
+  allowedRoles?: UserRole[],
+) {
+  const session = await getCurrentSession();
+
+  if (!session) {
+    redirect("/login");
+  }
+
+  if (allowedRoles && !allowedRoles.includes(session.user.role)) {
+    redirect(dashboardPathForRole(session.user.role));
+  }
+
+  if (!hasPermission(session.user, permission)) {
     redirect(dashboardPathForRole(session.user.role));
   }
 

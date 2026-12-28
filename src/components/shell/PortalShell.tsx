@@ -1,10 +1,12 @@
 "use client";
 
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { Sidebar } from "./Sidebar";
 import { TopBar } from "./TopBar";
 import { MobileNavDrawer } from "./MobileNavDrawer";
 import { BottomNav } from "./BottomNav";
+import { ClinicTimeZoneProvider } from "./ClinicTimeZone";
+import { useCan } from "@/components/auth/Permissions";
 import type { ShellConfig } from "./types";
 
 export interface PortalShellProps extends ShellConfig {
@@ -31,12 +33,39 @@ export function PortalShell({
   messagesHref,
   hasUnreadNotifications,
   notifications,
+  timeZone,
 }: PortalShellProps) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const can = useCan();
+
+  /*
+   * Nav is filtered to what this viewer may actually open.
+   *
+   * Pages are gated on permissions (`requirePagePermission`), so an item
+   * whose permission has been revoked would otherwise render as a live link
+   * that bounces the clicker straight back to their dashboard. An item with
+   * no `permission` is always shown.
+   *
+   * The patient portal renders this same shell outside any
+   * `PermissionsProvider`, where `can()` is false for everything — its nav
+   * items carry no permission, so nothing is dropped.
+   */
+  const visibleNavItems = useMemo(
+    () => navItems.filter((item) => !item.permission || can(item.permission)),
+    [navItems, can],
+  );
+  const visibleBottomNavItems = useMemo(
+    () => bottomNavItems?.filter((item) => !item.permission || can(item.permission)),
+    [bottomNavItems, can],
+  );
+  const visiblePrimaryAction =
+    primaryAction && (!primaryAction.permission || can(primaryAction.permission))
+      ? primaryAction
+      : undefined;
 
   // Portals with a tab bar reach every primary destination without the
   // drawer, so the top bar drops the hamburger for them.
-  const hasBottomNav = Boolean(bottomNavItems && bottomNavItems.length > 0);
+  const hasBottomNav = Boolean(visibleBottomNavItems && visibleBottomNavItems.length > 0);
 
   return (
     /*
@@ -52,56 +81,66 @@ export function PortalShell({
      *
      * `h-dvh` (not `h-screen`) so mobile browser chrome collapsing doesn't
      * leave the bottom of the shell cut off.
+     *
+     * `relative` is load-bearing: `overflow-hidden` only clips descendants
+     * whose containing block is inside it, and an `absolute` element (every
+     * `sr-only` live region, every visually hidden checkbox) resolves against
+     * the initial containing block instead when no ancestor is positioned.
+     * Those escaped the shell and stretched the DOCUMENT — on the schedule a
+     * hidden status line deep in the scrolled content made the page scroll
+     * 108px, sliding the whole app up and leaving the bottom exposed.
      */
-    <div className="flex h-dvh overflow-hidden">
-      {/* Stretches to the shell's full height as a flex item — no `sticky`
-          or `self-start` needed now that the shell is viewport-sized, and
-          the profile/log-out footer stays on screen at any scroll position. */}
-      <div className="hidden lg:block">
-        <Sidebar variant="desktop" navItems={navItems} homeHref={homeHref} user={user} />
-      </div>
+    <ClinicTimeZoneProvider timeZone={timeZone}>
+      <div className="relative flex h-dvh overflow-hidden">
+        {/* Stretches to the shell's full height as a flex item — no `sticky`
+            or `self-start` needed now that the shell is viewport-sized, and
+            the profile/log-out footer stays on screen at any scroll position. */}
+        <div className="hidden lg:block">
+          <Sidebar variant="desktop" navItems={visibleNavItems} homeHref={homeHref} user={user} />
+        </div>
 
-      <MobileNavDrawer
-        open={mobileNavOpen}
-        onClose={() => setMobileNavOpen(false)}
-        navItems={navItems}
-        homeHref={homeHref}
-        user={user}
-      />
-
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <TopBar
-          onOpenMobileNav={() => setMobileNavOpen(true)}
-          showMobileNavButton={!hasBottomNav}
-          user={user}
-          showSearch={showSearch}
+        <MobileNavDrawer
+          open={mobileNavOpen}
+          onClose={() => setMobileNavOpen(false)}
+          navItems={visibleNavItems}
           homeHref={homeHref}
-          searchPlaceholder={searchPlaceholder}
-          primaryAction={primaryAction}
-          patientsHref={patientsHref}
-          profileHref={profileHref}
-          messagesHref={messagesHref}
-          hasUnreadNotifications={hasUnreadNotifications}
-          notifications={notifications}
+          user={user}
         />
-        {/* The only scrolling region. `min-h-0` lets it actually shrink
-            inside the flex column instead of forcing the shell taller. */}
-        <main className="min-h-0 flex-1 overflow-y-auto bg-background">
-          {/*
-           * The scroll container fills the window so the background does too,
-           * but the content itself stops at 1600px and centres. Without the
-           * cap a 2560px monitor stretched this page to 2320px — cards over
-           * 880px wide and text lines far past a comfortable measure. 1600 is
-           * above every MacBook content width (a 16" gets 1488), so laptops
-           * are unaffected and only genuinely large displays are reined in.
-           */}
-          <div className="mx-auto w-full max-w-[1600px] p-4 sm:p-6 lg:p-8">{children}</div>
-        </main>
 
-        {/* A flex sibling of <main>, not an overlay — see BottomNav for why
-            that keeps it clear of the scrolling content for free. */}
-        {hasBottomNav && bottomNavItems && <BottomNav items={bottomNavItems} />}
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          <TopBar
+            onOpenMobileNav={() => setMobileNavOpen(true)}
+            showMobileNavButton={!hasBottomNav}
+            user={user}
+            showSearch={showSearch}
+            homeHref={homeHref}
+            searchPlaceholder={searchPlaceholder}
+            primaryAction={visiblePrimaryAction}
+            patientsHref={patientsHref}
+            profileHref={profileHref}
+            messagesHref={messagesHref}
+            hasUnreadNotifications={hasUnreadNotifications}
+            notifications={notifications}
+          />
+          {/* The only scrolling region. `min-h-0` lets it actually shrink
+              inside the flex column instead of forcing the shell taller. */}
+          <main className="min-h-0 flex-1 overflow-y-auto bg-background">
+            {/*
+             * The scroll container fills the window so the background does too,
+             * but the content itself stops at 1600px and centres. Without the
+             * cap a 2560px monitor stretched this page to 2320px — cards over
+             * 880px wide and text lines far past a comfortable measure. 1600 is
+             * above every MacBook content width (a 16" gets 1488), so laptops
+             * are unaffected and only genuinely large displays are reined in.
+             */}
+            <div className="mx-auto w-full max-w-[1600px] p-4 sm:p-6 lg:p-8">{children}</div>
+          </main>
+
+          {/* A flex sibling of <main>, not an overlay — see BottomNav for why
+              that keeps it clear of the scrolling content for free. */}
+          {hasBottomNav && visibleBottomNavItems && <BottomNav items={visibleBottomNavItems} />}
+        </div>
       </div>
-    </div>
+    </ClinicTimeZoneProvider>
   );
 }

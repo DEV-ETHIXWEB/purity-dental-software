@@ -8,9 +8,11 @@ import { CalendarIconFilled, BillingIconFilled } from "@/components/ui/icons/pur
 import { Badge } from "@/components/ui/Badge";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
+import { useCan } from "@/components/auth/Permissions";
 import { Input } from "@/components/ui/Input";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/Tabs";
 import { ContactDetailsCard } from "@/components/dentist/ContactDetailsCard";
+import { MessagingAccessSection } from "@/components/receptionist/MessagingAccessSection";
 import { BillingDetailsCard } from "@/components/dentist/BillingDetailsCard";
 import { InvoiceStatusBadge } from "@/components/dentist/InvoiceStatusBadge";
 import { RecallStatusBadge } from "@/components/dentist/PatientStatusBadge";
@@ -30,6 +32,8 @@ import type { InvoiceWithDetails } from "@/lib/data/billing";
 import type { AppointmentWithPatientAndProvider } from "@/lib/data/appointments";
 import type { Patient, AppointmentStatus } from "@/generated/prisma/client";
 import { type BadgeTone } from "@/components/ui/Badge";
+import { formatCalendarDate, formatClinicDate } from "@/lib/datetime";
+import { useClinicTimeZone } from "@/components/shell/ClinicTimeZone";
 
 const STATUS_TONE: Record<AppointmentStatus, BadgeTone> = {
   SCHEDULED: "info",
@@ -52,8 +56,12 @@ export function ReceptionistPatientProfileView({
   appointments,
   invoices,
 }: ReceptionistPatientProfileViewProps) {
+  const timeZone = useClinicTimeZone();
   const router = useRouter();
   const name = patientFullName(patient);
+  const can = useCan();
+  // Editing name and phone writes through `updatePatientDemographics`.
+  const mayEdit = can("patients.manage");
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -105,11 +113,7 @@ export function ReceptionistPatientProfileView({
               <>
                 <h1 className="text-xl font-semibold text-text-primary">{name}</h1>
                 <p className="text-sm text-text-secondary">
-                  {patient.dateOfBirth.toLocaleDateString("en-US", {
-                    month: "short",
-                    day: "numeric",
-                    year: "numeric",
-                  })}{" "}
+                  {formatCalendarDate(patient.dateOfBirth)}{" "}
                   ({patientAge(patient)} yrs) ·{" "}
                   {patient.sex === "MALE" ? "Male" : patient.sex === "FEMALE" ? "Female" : "Other"}
                 </p>
@@ -121,10 +125,12 @@ export function ReceptionistPatientProfileView({
           </div>
         </div>
         {!editing ? (
-          <Button variant="ghost" size="sm" onClick={() => setEditing(true)} aria-label="Edit demographics">
-            <Pencil className="h-4 w-4" aria-hidden="true" />
-            Edit
-          </Button>
+          mayEdit && (
+            <Button variant="ghost" size="sm" onClick={() => setEditing(true)} aria-label="Edit demographics">
+              <Pencil className="h-4 w-4" aria-hidden="true" />
+              Edit
+            </Button>
+          )
         ) : (
           <div className="flex gap-1">
             <Button
@@ -149,8 +155,8 @@ export function ReceptionistPatientProfileView({
         )}
       </div>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="lg:col-span-1">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[18rem_minmax(0,1fr)] xl:grid-cols-3">
+        <div className="xl:col-span-1">
           <Card className="divide-y divide-border">
             <ContactDetailsCard patient={patient} canEdit />
             <section className="p-4">
@@ -169,10 +175,15 @@ export function ReceptionistPatientProfileView({
                 )}
               </div>
             </section>
+            <MessagingAccessSection
+              patientId={patient.id}
+              patientFirstName={patient.firstName}
+              allowed={patient.canMessageCareTeam}
+            />
           </Card>
         </div>
 
-        <div className="lg:col-span-2">
+        <div className="xl:col-span-2">
           <Card>
             <CardContent>
               <Tabs defaultValue="overview">
@@ -210,11 +221,7 @@ export function ReceptionistPatientProfileView({
                           {appointments.map((appt) => (
                             <TableRow key={appt.id}>
                               <TableCell className="text-text-secondary">
-                                {appt.startTime.toLocaleDateString("en-US", {
-                                  month: "short",
-                                  day: "numeric",
-                                  year: "numeric",
-                                })}
+                                {formatClinicDate(appt.startTime, timeZone)}
                               </TableCell>
                               <TableCell className="text-text-primary">{appt.provider.name}</TableCell>
                               <TableCell className="text-text-primary">{appt.procedureType}</TableCell>
@@ -258,11 +265,7 @@ export function ReceptionistPatientProfileView({
                                 {invoiceNumber(invoice)}
                               </TableCell>
                               <TableCell className="text-text-secondary">
-                                {invoice.issuedAt.toLocaleDateString("en-US", {
-                                  month: "short",
-                                  day: "numeric",
-                                  year: "numeric",
-                                })}
+                                {formatClinicDate(invoice.issuedAt, timeZone)}
                               </TableCell>
                               <TableCell className="font-medium text-text-primary">
                                 {formatCentsAsCurrency(invoice.totalCents)}

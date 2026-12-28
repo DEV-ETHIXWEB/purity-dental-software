@@ -6,11 +6,13 @@ import { ClipboardPlus } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
+import { useCan } from "@/components/auth/Permissions";
 import { RecallStatusBadge } from "@/components/dentist/PatientStatusBadge";
 import { LogTreatmentModal } from "@/components/dentist/LogTreatmentModal";
 import { patientFullName, patientAge } from "@/lib/patient-format";
 import { logTreatmentAndSendToBilling } from "@/lib/actions/log-treatment";
 import type { Patient } from "@/generated/prisma/client";
+import { formatCalendarDate } from "@/lib/datetime";
 
 export interface PatientProfileHeaderProps {
   patient: Patient;
@@ -32,6 +34,12 @@ export function PatientProfileHeader({
   const router = useRouter();
   const [modalOpen, setModalOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const can = useCan();
+  /*
+   * Logging treatment raises the invoice for it, which is why it has a key
+   * of its own rather than riding on `clinical.manage`.
+   */
+  const mayLogTreatment = canLogTreatment && can("treatment.log");
   const name = patientFullName(patient);
 
   return (
@@ -48,11 +56,7 @@ export function PatientProfileHeader({
         <div>
           <h1 className="text-xl font-semibold text-text-primary">{name}</h1>
           <p className="text-sm text-text-secondary">
-            {new Date(patient.dateOfBirth).toLocaleDateString("en-US", {
-              month: "short",
-              day: "numeric",
-              year: "numeric",
-            })}{" "}
+            {formatCalendarDate(new Date(patient.dateOfBirth))}{" "}
             ({patientAge(patient)} yrs) · {patient.sex === "MALE" ? "Male" : patient.sex === "FEMALE" ? "Female" : "Other"}
           </p>
           <div className="mt-2">
@@ -61,7 +65,7 @@ export function PatientProfileHeader({
         </div>
       </div>
 
-      {canLogTreatment && (
+      {mayLogTreatment && (
         <div className={cn("flex flex-col gap-1.5", variant === "standalone" ? "items-end" : "items-start")}>
           <Button onClick={() => setModalOpen(true)}>
             <ClipboardPlus className="h-4 w-4" aria-hidden="true" />
@@ -75,7 +79,7 @@ export function PatientProfileHeader({
         </div>
       )}
 
-      {canLogTreatment && (
+      {mayLogTreatment && (
         <LogTreatmentModal
           open={modalOpen}
           onClose={() => setModalOpen(false)}
