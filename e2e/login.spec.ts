@@ -65,9 +65,9 @@ test.describe("/login page", () => {
     await expect(page.getByRole("button", { name: "Show password" })).toBeFocused();
 
     // Then the two controls that sit between the password and the CTA in
-    // the redesigned form: "Remember me" and the forgot-password link.
+    // the redesigned form: "Keep me signed in" and the forgot-password link.
     await page.keyboard.press("Tab");
-    await expect(page.getByRole("checkbox", { name: "Remember me" })).toBeFocused();
+    await expect(page.getByRole("checkbox", { name: "Keep me signed in (patients)" })).toBeFocused();
 
     await page.keyboard.press("Tab");
     await expect(page.getByRole("link", { name: "Forgot your password?" })).toBeFocused();
@@ -88,12 +88,13 @@ test.describe("/login page", () => {
     await expect(passwordInput).toHaveAttribute("type", "password");
   });
 
-  test("the Remember me box starts checked and toggles", async ({ page }) => {
+  test("the 'Keep me signed in' box can be ticked and cleared", async ({ page }) => {
     await page.goto("/login");
-    const remember = page.getByRole("checkbox", { name: "Remember me" });
-    await expect(remember).toHaveAttribute("aria-checked", "true");
-    await remember.click();
+    const remember = page.getByRole("checkbox", { name: "Keep me signed in (patients)" });
+    // Off to begin with: the practice's computers are shared.
     await expect(remember).toHaveAttribute("aria-checked", "false");
+    await remember.click();
+    await expect(remember).toHaveAttribute("aria-checked", "true");
   });
 
   test("the brand showcase rotates between its three slides", async ({ page }) => {

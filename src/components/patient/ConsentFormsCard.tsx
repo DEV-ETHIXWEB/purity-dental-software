@@ -14,6 +14,7 @@ import { signConsentForm } from "@/lib/actions/clinical-records";
 import type { ConsentForm } from "@/generated/prisma/client";
 import { formatClinicDate } from "@/lib/datetime";
 import { useClinicTimeZone } from "@/components/shell/ClinicTimeZone";
+import { attempt } from "@/lib/attempt";
 
 export interface ConsentFormsCardProps {
   forms: ConsentForm[];
@@ -44,7 +45,7 @@ export function ConsentFormsCard({ forms }: ConsentFormsCardProps) {
     if (!openForm || busy) return;
     setBusy(true);
     setError(null);
-    const result = await signConsentForm(openForm.id, signature);
+    const result = await attempt(signConsentForm(openForm.id, signature));
     setBusy(false);
     if (result.ok) {
       close();

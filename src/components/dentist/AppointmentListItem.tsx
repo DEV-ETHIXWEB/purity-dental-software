@@ -1,31 +1,11 @@
 import Link from "next/link";
 import { cn } from "@/lib/cn";
 import { Avatar } from "@/components/ui/Avatar";
-import { Badge, type BadgeTone } from "@/components/ui/Badge";
+import { Badge } from "@/components/ui/Badge";
+import { STATUS_LABEL, STATUS_TONE } from "@/components/dentist/appointment-status-style";
 import { patientFullName } from "@/lib/patient-format";
 import type { AppointmentWithPatient } from "@/lib/data/appointments";
-import type { AppointmentStatus } from "@/generated/prisma/client";
 import { formatClinicTime } from "@/lib/datetime";
-
-const STATUS_LABEL: Record<AppointmentStatus, string> = {
-  SCHEDULED: "Scheduled",
-  CONFIRMED: "Confirmed",
-  CHECKED_IN: "Checked In",
-  IN_PROGRESS: "In Progress",
-  COMPLETED: "Completed",
-  CANCELLED: "Cancelled",
-  NO_SHOW: "No Show",
-};
-
-const STATUS_TONE: Record<AppointmentStatus, BadgeTone> = {
-  SCHEDULED: "info",
-  CONFIRMED: "brand-blue",
-  CHECKED_IN: "brand-teal",
-  IN_PROGRESS: "warning",
-  COMPLETED: "success",
-  CANCELLED: "neutral",
-  NO_SHOW: "error",
-};
 
 export interface AppointmentListItemProps {
   appointment: AppointmentWithPatient;

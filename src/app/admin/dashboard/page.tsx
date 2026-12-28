@@ -1,16 +1,23 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
+import { SetupChecklist } from "@/components/admin/SetupChecklist";
+import { buttonClasses } from "@/components/ui/Button";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
 import { Avatar } from "@/components/ui/Avatar";
 import { requirePageRole } from "@/lib/auth/require-portal";
 import { hasPermission } from "@/lib/auth/permissions";
 import { staffCountsByRole, ROLE_LABELS, STAFF_ROLES } from "@/lib/data/staff";
-import { listAuditEntries } from "@/lib/data/audit";
+import { recentAuditEntries } from "@/lib/data/audit";
+import { setupSteps } from "@/lib/data/setup";
 import { getPracticeDetails } from "@/lib/data/organization";
 import { prisma } from "@/lib/prisma";
-import { clinicStartOfDay, clinicStartOfNextDay, formatClinicDateTime } from "@/lib/datetime";
-import { DEFAULT_CLINIC_TIMEZONE } from "@/lib/datetime";
+import {
+  DEFAULT_CLINIC_TIMEZONE,
+  clinicStartOfDay,
+  clinicStartOfNextDay,
+  formatClinicDateTime,
+} from "@/lib/datetime";
 import { describeAuditAction } from "@/lib/audit-format";
 
 export const metadata: Metadata = {
@@ -26,7 +33,7 @@ export default async function AdminDashboardPage() {
   const timeZone = practice?.timezone ?? DEFAULT_CLINIC_TIMEZONE;
   const now = new Date();
 
-  const [counts, activePatients, todaysAppointments, recent] = await Promise.all([
+  const [counts, activePatients, todaysAppointments, recent, steps] = await Promise.all([
     staffCountsByRole(organizationId),
     prisma.patient.count({ where: { organizationId, status: "ACTIVE" } }),
     prisma.appointment.count({
@@ -39,7 +46,8 @@ export default async function AdminDashboardPage() {
         },
       },
     }),
-    listAuditEntries(organizationId, { take: 8 }),
+    recentAuditEntries(organizationId, 8),
+    setupSteps(organizationId),
   ]);
 
   const totalStaff = STAFF_ROLES.reduce((sum, role) => sum + counts[role], 0);
@@ -62,23 +70,17 @@ export default async function AdminDashboardPage() {
           </p>
         </div>
 
-        {/*
-         * The way back to the clinical side.
-         *
-         * An admin holds superset access to every portal, but this nav is
-         * administration-only and `dashboardPathForRole` sends admins here
-         * at sign-in — which left no in-app route to the schedule, patients
-         * or billing at all. One explicit link beats five nav items that
-         * would jump the admin into another portal's shell unannounced.
-         */}
+        {/* Admins can open every portal, but this menu only has administration in it. */}
         <Link
           href="/dashboard"
-          className="touch-link shrink-0 gap-1.5 self-start rounded-[var(--radius-lg)] border border-border px-4 text-sm font-medium text-text-primary transition-colors hover:bg-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-blue)]"
+          className={buttonClasses({ variant: "outline", className: "shrink-0 self-start" })}
         >
           Open the clinical portal
           <ArrowRight className="h-4 w-4" aria-hidden="true" />
         </Link>
       </div>
+
+      <SetupChecklist steps={steps} />
 
       <div className="grid grid-cols-1 gap-6 sm:grid-cols-3">
         {stats.map((stat) => {
@@ -149,13 +151,14 @@ export default async function AdminDashboardPage() {
               <ul className="flex-1 divide-y divide-border">
                 {recent.map((entry) => (
                   <li key={entry.id} className="flex items-center gap-3 py-2.5">
-                    <Avatar name={entry.actor?.name ?? "System"} size="sm" />
+                    <Avatar name={entry.actorName ?? "System"} size="sm" />
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm text-text-primary">
                         {describeAuditAction(entry.action)}
+                        {entry.subject && <span className="text-text-secondary"> · {entry.subject.label}</span>}
                       </p>
                       <p className="truncate text-xs text-text-secondary">
-                        {entry.actor?.name ?? "System"} ·{" "}
+                        {entry.actorName ?? "System"} ·{" "}
                         {formatClinicDateTime(entry.createdAt, timeZone)}
                       </p>
                     </div>

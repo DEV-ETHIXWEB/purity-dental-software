@@ -13,17 +13,36 @@ import { getEnv } from "@/lib/env";
 // file doesn't require DATABASE_URL to be set.
 
 const globalForPrisma = globalThis as unknown as {
-  prisma?: PrismaClient;
+  prisma?: AppPrismaClient;
 };
 
-function createPrismaClient(): PrismaClient {
+/**
+ * Columns no query returns unless it asks for them by name.
+ *
+ * Any row passed to a Client Component is written into the page source, so a
+ * plain `include: { provider: true }` used to send every clinician's password
+ * hash to the browser. Leaving them out here makes the safe thing the default;
+ * the login action and the file routes opt back in with an explicit `select`.
+ */
+function createPrismaClient() {
   const adapter = new PrismaPg({ connectionString: getEnv().DATABASE_URL });
-  return new PrismaClient({ adapter });
+  return new PrismaClient({
+    adapter,
+    omit: {
+      user: { passwordHash: true, photoData: true },
+      document: { data: true },
+    },
+  });
 }
+
+export type AppPrismaClient = ReturnType<typeof createPrismaClient>;
+
+/** The client handed to a `prisma.$transaction(async (tx) => …)` callback. */
+export type Tx = Parameters<Parameters<AppPrismaClient["$transaction"]>[0]>[0];
 
 export const prisma =
   globalForPrisma.prisma ??
-  new Proxy({} as PrismaClient, {
+  new Proxy({} as AppPrismaClient, {
     // `receiver` is intentionally omitted (defaults to `client`, not this
     // Proxy) — Prisma's model delegates (e.g. `prisma.user`) are getters
     // that close over the real client internally, and forwarding the

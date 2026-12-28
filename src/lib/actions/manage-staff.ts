@@ -4,22 +4,28 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/auth/authorize";
 import { writeAuditLog } from "@/lib/auth/audit-log";
-import { hashPassword } from "@/lib/auth/password";
+import { unusablePasswordHash } from "@/lib/auth/password-links";
+import { sendInvitation, type InvitationResult } from "@/lib/invitations";
+import { isEmail, isPhone } from "@/lib/validation/contact";
 import { activeAdminCount } from "@/lib/data/staff";
 import { PERMISSION_KEYS, parseOverrides, type PermissionKey } from "@/lib/auth/permissions";
 import {
   overridesForAssignedRole,
   refuseAccountChange,
+  refusePasswordLink,
   refusePermissionChange,
   refuseRoleAssignment,
 } from "@/lib/auth/staff-guard";
 import { Prisma, type UserRole } from "@/generated/prisma/client";
+import { reportFailure } from "@/lib/report-failure";
 
 export interface StaffActionResult {
   ok: boolean;
   error?: string;
   /** Set on a successful create, so the caller can navigate to the new record. */
   userId?: string;
+  /** Set when a password link was made: whether it was emailed, or the link to hand over. */
+  invitation?: InvitationResult;
 }
 
 /** Roles an admin may assign. PATIENT is excluded: patient accounts are created through registration, which also builds the clinical record a bare user row wouldn't have. */
@@ -47,25 +53,15 @@ function storedOverrides(overrides: Partial<Record<PermissionKey, boolean>>) {
   return Object.keys(overrides).length > 0 ? overrides : Prisma.DbNull;
 }
 
-function isValidEmail(email: string): boolean {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
-}
-
 /**
- * Adds a staff member.
- *
- * Creates a real, signable account rather than an invitation: this
- * deployment has no outbound mail (see the password-reset flow, which is
- * self-service in-app for the same reason), so an "invite sent" state would
- * be a dead end. The admin sets an initial password and hands it over, and
- * the new user can change it from Settings.
+ * Adds a staff member and sends them a link to choose their own password, so
+ * the admin who adds them never knows it.
  */
 export async function createStaffMember(params: {
   name: string;
   email: string;
   phone?: string;
   role: UserRole;
-  password: string;
 }): Promise<StaffActionResult> {
   try {
     const session = await requirePermission("staff.manage");
@@ -76,15 +72,13 @@ export async function createStaffMember(params: {
     const phone = params.phone?.trim() || null;
 
     if (!name) return { ok: false, error: "Name is required." };
-    if (!isValidEmail(email)) return { ok: false, error: "Enter a valid email address." };
+    if (!isEmail(email)) return { ok: false, error: "Enter a valid email address." };
+    if (phone && !isPhone(phone)) return { ok: false, error: "Enter a valid phone number." };
     if (!ASSIGNABLE_ROLES.includes(params.role)) {
       return { ok: false, error: "That isn't a role you can assign." };
     }
     const refused = refuseRoleAssignment(session.user, params.role);
     if (refused) return { ok: false, error: refused };
-    if (params.password.length < 12) {
-      return { ok: false, error: "Password must be at least 12 characters." };
-    }
 
     // `email` is globally unique, not per-organization, so a clash can be
     // with another practice's account. Say only that it's taken.
@@ -99,7 +93,7 @@ export async function createStaffMember(params: {
         phone,
         role: params.role,
         permissionOverrides: storedOverrides(overridesForAssignedRole(session.user, params.role)),
-        passwordHash: await hashPassword(params.password),
+        passwordHash: await unusablePasswordHash(),
       },
       select: { id: true },
     });
@@ -110,13 +104,13 @@ export async function createStaffMember(params: {
       action: "staff.created",
       resourceType: "User",
       resourceId: created.id,
-      // Never the password or its hash.
       metadata: { name, email, role: params.role },
     });
 
     revalidateAdmin(created.id);
-    return { ok: true, userId: created.id };
-  } catch {
+    return { ok: true, userId: created.id, invitation: await sendInvitation(created.id) };
+  } catch (error) {
+    reportFailure("createStaffMember", error);
     return { ok: false, error: "Couldn't add this staff member. Please try again." };
   }
 }
@@ -137,7 +131,8 @@ export async function updateStaffMember(params: {
     const phone = params.phone?.trim() || null;
 
     if (!name) return { ok: false, error: "Name is required." };
-    if (!isValidEmail(email)) return { ok: false, error: "Enter a valid email address." };
+    if (!isEmail(email)) return { ok: false, error: "Enter a valid email address." };
+    if (phone && !isPhone(phone)) return { ok: false, error: "Enter a valid phone number." };
 
     const target = await prisma.user.findFirst({
       where: { id: params.userId, organizationId, role: { not: "PATIENT" } },
@@ -150,6 +145,8 @@ export async function updateStaffMember(params: {
     if (email !== target.email) {
       const clash = await prisma.user.findUnique({ where: { email }, select: { id: true } });
       if (clash) return { ok: false, error: "That email address is already in use." };
+      // A link already sitting in the old inbox must stop working.
+      await prisma.passwordResetToken.deleteMany({ where: { userId: target.id, usedAt: null } });
     }
 
     await prisma.user.update({
@@ -168,7 +165,8 @@ export async function updateStaffMember(params: {
 
     revalidateAdmin(target.id);
     return { ok: true };
-  } catch {
+  } catch (error) {
+    reportFailure("updateStaffMember", error);
     return { ok: false, error: "Couldn't save those changes. Please try again." };
   }
 }
@@ -233,7 +231,8 @@ export async function setStaffRole(params: {
 
     revalidateAdmin(target.id);
     return { ok: true };
-  } catch {
+  } catch (error) {
+    reportFailure("setStaffRole", error);
     return { ok: false, error: "Couldn't change that role. Please try again." };
   }
 }
@@ -298,56 +297,47 @@ export async function setStaffActive(params: {
 
     revalidateAdmin(target.id);
     return { ok: true };
-  } catch {
+  } catch (error) {
+    reportFailure("setStaffActive", error);
     return { ok: false, error: "Couldn't update that account. Please try again." };
   }
 }
 
-/** Sets a new password for a staff member, for when someone is locked out. */
-export async function resetStaffPassword(params: {
-  userId: string;
-  password: string;
-}): Promise<StaffActionResult> {
+/**
+ * Sends a staff member a link to choose a new password, for when they are
+ * locked out or lost their invitation. Their current password keeps working
+ * until they use it, and using it signs out every open session.
+ */
+export async function sendStaffPasswordLink(userId: string): Promise<StaffActionResult> {
   try {
     const session = await requirePermission("staff.manage");
     const organizationId = session.user.organizationId;
 
-    if (params.password.length < 12) {
-      return { ok: false, error: "Password must be at least 12 characters." };
-    }
-
     const target = await prisma.user.findFirst({
-      where: { id: params.userId, organizationId, role: { not: "PATIENT" } },
-      select: { id: true, role: true },
+      where: { id: userId, organizationId, role: { not: "PATIENT" } },
+      select: { id: true, role: true, isActive: true, permissionOverrides: true },
     });
     if (!target) return { ok: false, error: "That staff member is no longer in this practice." };
-    const refused = refuseAccountChange(session.user, target);
+    const refused = refusePasswordLink(session.user, target);
     if (refused) return { ok: false, error: refused };
+    if (!target.isActive) return { ok: false, error: "Reactivate this account first." };
 
-    await prisma.user.update({
-      where: { id: target.id },
-      data: { passwordHash: await hashPassword(params.password) },
-    });
-
-    // Every existing session for that account is now stale: a password reset
-    // is either offboarding-adjacent or a lockout, and both want anyone
-    // already signed in as them pushed back to the login screen.
-    await prisma.session.deleteMany({ where: { userId: target.id } });
+    const invitation = await sendInvitation(target.id);
 
     await writeAuditLog({
       organizationId,
       actorUserId: session.user.id,
-      action: "staff.password_reset",
+      action: "staff.password_link_sent",
       resourceType: "User",
       resourceId: target.id,
-      // No password material, not even its length.
-      metadata: {},
+      metadata: { emailed: invitation.emailed },
     });
 
     revalidateAdmin(target.id);
-    return { ok: true };
-  } catch {
-    return { ok: false, error: "Couldn't reset that password. Please try again." };
+    return { ok: true, invitation };
+  } catch (error) {
+    reportFailure("sendStaffPasswordLink", error);
+    return { ok: false, error: "Couldn't make that link. Please try again." };
   }
 }
 
@@ -412,7 +402,8 @@ export async function setStaffPermission(params: {
 
     revalidateAdmin(target.id);
     return { ok: true };
-  } catch {
+  } catch (error) {
+    reportFailure("setStaffPermission", error);
     return { ok: false, error: "Couldn't update that permission. Please try again." };
   }
 }

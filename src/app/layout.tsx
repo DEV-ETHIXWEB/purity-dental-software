@@ -11,12 +11,12 @@ const sourceSans3 = Source_Sans_3({
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
 const DESCRIPTION =
-  "Purity is a role-based dental clinic practice-management application — scheduling, patient records, billing, and secure messaging for dentists, hygienists, front-desk staff, and patients.";
+  "Scheduling, patient records, billing and messages for a dental practice and its patients.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(APP_URL),
   title: {
-    template: "%s — Purity",
+    template: "%s | Purity",
     default: "Purity",
   },
   description: DESCRIPTION,

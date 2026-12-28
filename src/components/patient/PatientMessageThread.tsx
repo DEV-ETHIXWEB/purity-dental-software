@@ -50,10 +50,12 @@ export function PatientMessageThread({
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
-  const listEndRef = useRef<HTMLDivElement>(null);
+  const scrollerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    listEndRef.current?.scrollIntoView({ block: "end" });
+    // Only this panel: `scrollIntoView` would drag the whole page along.
+    const scroller = scrollerRef.current;
+    if (scroller) scroller.scrollTop = scroller.scrollHeight;
   }, [messages.length]);
 
   async function handleSubmit(e: FormEvent) {
@@ -70,6 +72,8 @@ export function PatientMessageThread({
       } else {
         setSendError(result.error ?? "Couldn't send this message. Please try again.");
       }
+    } catch {
+      setSendError("Couldn't send this message. Check your connection and try again.");
     } finally {
       setSending(false);
     }
@@ -85,7 +89,14 @@ export function PatientMessageThread({
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-4">
+      <div
+        ref={scrollerRef}
+        // Focusable, so the thread can be scrolled from a keyboard.
+        tabIndex={0}
+        role="region"
+        aria-label="Your messages"
+        className="min-h-0 flex-1 overflow-y-auto p-4 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--color-brand-blue)]"
+      >
         {messages.length === 0 ? (
           <div className="flex h-full items-center justify-center">
             <EmptyState
@@ -109,8 +120,8 @@ export function PatientMessageThread({
                   </span>
                   <div
                     className={cn(
-                      "max-w-[85%] rounded-[var(--radius-lg)] px-4 py-2.5 text-sm sm:max-w-[70%]",
-                      isMe ? "brand-gradient-bg text-white" : "bg-surface-muted text-text-primary",
+                      "max-w-[85%] whitespace-pre-wrap rounded-[var(--radius-lg)] px-4 py-2.5 text-sm [overflow-wrap:anywhere] sm:max-w-[70%]",
+                      isMe ? "bg-[var(--color-brand-blue-text)] text-white" : "bg-surface-muted text-text-primary",
                     )}
                   >
                     {message.body}
@@ -120,15 +131,13 @@ export function PatientMessageThread({
             })}
           </ul>
         )}
-        <div ref={listEndRef} />
       </div>
 
       {!canSend ? (
         <div className="border-t border-border p-4">
           <p className="text-sm font-medium text-text-primary">Messaging isn&apos;t enabled yet</p>
           <p className="mt-1 text-sm text-text-secondary">
-            Ask the front desk to turn on messaging for your account, and you&apos;ll be able to reach your
-            hygienist from here. Call the practice in the meantime.
+            Ask the front desk to turn it on for your account. Until then, please call the practice.
           </p>
         </div>
       ) : (
@@ -146,6 +155,7 @@ export function PatientMessageThread({
               }
             }}
             rows={1}
+            maxLength={4000}
             placeholder="Type a message…"
             className="w-full resize-none rounded-[var(--radius-md)] border border-border bg-surface px-3 py-2.5 text-sm text-text-primary placeholder:text-text-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-blue)]"
           />

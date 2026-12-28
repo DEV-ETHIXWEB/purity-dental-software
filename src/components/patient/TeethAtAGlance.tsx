@@ -10,7 +10,7 @@ import type { TreatmentPlanItem } from "@/generated/prisma/client";
 const UPPER_TEETH = Array.from({ length: 16 }, (_, i) => i + 1);
 const LOWER_TEETH = Array.from({ length: 16 }, (_, i) => 32 - i);
 
-type ToothState = "healthy" | "treated" | "active" | "planned";
+type ToothState = "none" | "treated" | "active" | "planned";
 
 /**
  * Tooth types outward from the midline. Index into this with the distance
@@ -159,7 +159,7 @@ const STATE_FILL: Record<ToothState, string> = {
   // Enamel gets a soft gradient rather than a flat tint so a sound tooth
   // still looks like a tooth; the three states keep the app's flat brand
   // fills so they stay unmistakable.
-  healthy: "fill-[url(#enamel)] stroke-border-strong",
+  none: "fill-[url(#enamel)] stroke-border-strong",
   treated: "fill-[var(--color-brand-teal)] stroke-[var(--color-brand-teal)]",
   active: "fill-[var(--color-brand-blue)] stroke-[var(--color-brand-blue)]",
   planned: "fill-info-bg stroke-[var(--color-brand-blue)]",
@@ -167,7 +167,7 @@ const STATE_FILL: Record<ToothState, string> = {
 
 /** Grooves need to sit on top of whichever fill the tooth is carrying. */
 const STATE_DETAIL: Record<ToothState, string> = {
-  healthy: "stroke-border-strong",
+  none: "stroke-border-strong",
   treated: "stroke-white/60",
   active: "stroke-white/60",
   planned: "stroke-[var(--color-brand-blue)]/50",
@@ -190,7 +190,7 @@ const TYPE_LABEL: Record<ToothType, string> = {
 };
 
 const STATE_LABEL: Record<ToothState, string> = {
-  healthy: "no treatment planned",
+  none: "no treatment planned",
   treated: "treatment completed",
   active: "treatment in progress",
   planned: "treatment planned",
@@ -207,7 +207,7 @@ function stateFor(items: TreatmentPlanItem[], tooth: number): ToothState {
   if (forTooth.some((i) => i.status === "ACTIVE")) return "active";
   if (forTooth.some((i) => i.status === "PLANNED")) return "planned";
   if (forTooth.some((i) => i.status === "COMPLETED")) return "treated";
-  return "healthy";
+  return "none";
 }
 
 // ---------------------------------------------------------------------------
@@ -387,7 +387,7 @@ interface Callout {
 
 /** Leader lines from each flagged tooth out to a label in the margin. */
 function buildCallouts(placed: PlacedTooth[]): Callout[] {
-  const flagged = placed.filter((t) => t.state !== "healthy");
+  const flagged = placed.filter((t) => t.state !== "none");
 
   return (["left", "right"] as const).flatMap((side) => {
     const onSide = flagged
@@ -419,24 +419,14 @@ export interface TeethAtAGlanceProps {
   items: TreatmentPlanItem[];
 }
 
-/**
- * The patient-facing counterpart to the clinical `ToothChart`: a dental
- * arch showing, at a glance, which teeth have something happening and how
- * many are simply fine.
- *
- * Deliberately not a clinical record — it reads only the treatment plan, so
- * "healthy" here means "no open plan item", not "examined and sound". The
- * caption says so, because the encouraging headline number would otherwise
- * overstate what the app actually knows.
- */
+/** The patient's teeth, with the ones in their treatment plan picked out and named. */
 export function TeethAtAGlance({ items }: TeethAtAGlanceProps) {
   const placed = [
     ...layoutArch(UPPER_TEETH, UPPER_ARCH, items, false),
     ...layoutArch(LOWER_TEETH, LOWER_ARCH, items, true),
   ];
 
-  const needsAttention = placed.filter((t) => t.state === "active" || t.state === "planned");
-  const healthyCount = placed.length - needsAttention.length;
+  const inPlan = placed.filter((t) => t.state === "active" || t.state === "planned").length;
   const callouts = buildCallouts(placed);
 
   return (
@@ -447,9 +437,13 @@ export function TeethAtAGlance({ items }: TeethAtAGlanceProps) {
       <div className="relative mx-auto aspect-[424/268] w-full max-w-[420px]">
         <svg
           viewBox="-92 -14 424 268"
-          className="animate-pop-in h-full w-full"
+          className="animate-pop-in h-full w-full overflow-visible"
           role="img"
-          aria-label={`Dental arch: ${healthyCount} of ${placed.length} teeth have no open treatment.`}
+          aria-label={
+            inPlan === 0
+              ? "Dental arch. No teeth have treatment planned."
+              : `Dental arch. ${inPlan} ${inPlan === 1 ? "tooth has" : "teeth have"} treatment planned.`
+          }
         >
           <defs>
             <linearGradient id="enamel" x1="0" y1="0" x2="0.35" y2="1">
@@ -489,7 +483,7 @@ export function TeethAtAGlance({ items }: TeethAtAGlanceProps) {
               transform={`translate(${tooth.x.toFixed(2)} ${tooth.y.toFixed(2)}) rotate(${tooth.rotation.toFixed(2)})`}
               className="tooth"
             >
-              <title>{`Tooth #${tooth.number} — ${STATE_LABEL[tooth.state]}`}</title>
+              <title>{`Tooth #${tooth.number}: ${STATE_LABEL[tooth.state]}`}</title>
               <path
                 d={crownPath(tooth.type, tooth.w, tooth.h)}
                 strokeWidth={0.9}
@@ -506,19 +500,20 @@ export function TeethAtAGlance({ items }: TeethAtAGlanceProps) {
             </g>
           ))}
 
+          {/* The drawing shrinks on a phone, so its text is set larger there. */}
           {callouts.map((callout) => (
             <text
               key={`label-${callout.tooth.number}`}
               x={callout.side === "left" ? callout.toX - 4 : callout.toX + 4}
               y={callout.toY}
               textAnchor={callout.side === "left" ? "end" : "start"}
-              className="fill-text-primary text-[10px] font-semibold"
+              className="fill-text-primary text-[14px] font-semibold sm:text-[11px]"
             >
               {TYPE_LABEL[callout.tooth.type]}
               <tspan
                 x={callout.side === "left" ? callout.toX - 4 : callout.toX + 4}
-                dy="10"
-                className="fill-text-secondary text-[9px] font-normal"
+                dy="13"
+                className="fill-text-secondary text-[14px] font-normal sm:text-[11px]"
               >
                 {`#${callout.tooth.number}`}
               </tspan>
@@ -529,27 +524,30 @@ export function TeethAtAGlance({ items }: TeethAtAGlanceProps) {
         {/* Centred over the arch rather than inside the SVG: real text scales
             and wraps with the rest of the page, an SVG <text> element does not. */}
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
+          {/* Only what the plan says. A tooth without a plan hasn't necessarily been examined. */}
           <p className="text-2xl font-bold leading-none tracking-tight text-text-primary">
-            {healthyCount} of {placed.length}
+            {inPlan === 0 ? "None" : inPlan}
           </p>
-          <p className="mt-1 text-xs text-text-secondary">teeth are healthy</p>
+          <p className="mt-1 max-w-28 text-xs text-text-secondary">
+            {inPlan === 1 ? "tooth in your treatment plan" : "teeth in your treatment plan"}
+          </p>
         </div>
       </div>
 
       <ul className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs text-text-secondary">
-        {(["active", "planned", "treated", "healthy"] as const).map((state) => (
+        {(["active", "planned", "treated", "none"] as const).map((state) => (
           <li key={state} className="inline-flex items-center gap-1.5">
             <span
               aria-hidden="true"
               className={cn(
                 "h-2.5 w-2.5 rounded-full border",
-                state === "healthy" && "border-border-strong bg-surface",
+                state === "none" && "border-border-strong bg-surface",
                 state === "treated" && "border-[var(--color-brand-teal)] bg-[var(--color-brand-teal)]",
                 state === "active" && "border-[var(--color-brand-blue)] bg-[var(--color-brand-blue)]",
                 state === "planned" && "border-[var(--color-brand-blue)] bg-info-bg",
               )}
             />
-            {state === "healthy"
+            {state === "none"
               ? "No plan"
               : state === "treated"
                 ? "Completed"
@@ -560,8 +558,8 @@ export function TeethAtAGlance({ items }: TeethAtAGlanceProps) {
         ))}
       </ul>
 
-      <p className="max-w-xs text-center text-[11px] leading-relaxed text-text-secondary">
-        Based on your treatment plan — teeth without an open plan item are shown as healthy.
+      <p className="max-w-xs text-center text-xs leading-relaxed text-text-secondary">
+        This shows your treatment plan. It isn&apos;t a check-up result.
       </p>
     </div>
   );

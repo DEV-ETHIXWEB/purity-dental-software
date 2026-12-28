@@ -1,11 +1,12 @@
 "use client";
 
-import { useId, useState, type FormEvent } from "react";
+import { useId, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ArrowRight, Check, Eye, EyeOff, Loader2, Mail } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { login } from "@/lib/actions/login";
+import { formProps } from "@/lib/form-props";
 
 interface FieldErrors {
   email?: string;
@@ -25,38 +26,40 @@ interface FieldErrors {
  * it its own focus ring (`.auth-input`), which those primitives don't
  * decompose far enough to express. Label/description wiring matches them.
  */
-export function LoginForm() {
+export interface LoginFormProps {
+  /** The page to open after signing in, if they were sent here from one. */
+  from?: string;
+  /** They were signed out for being away. */
+  timedOut?: boolean;
+}
+
+export function LoginForm({ from, timedOut = false }: LoginFormProps) {
   const router = useRouter();
   const formId = useId();
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [remember, setRemember] = useState(true);
+  const [remember, setRemember] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [status, setStatus] = useState<"idle" | "submitting">("idle");
 
-  function validateClientSide(): boolean {
+  function validateClientSide(formData: FormData): boolean {
     const errors: FieldErrors = {};
-    if (!email.trim()) errors.email = "Email is required.";
-    if (!password) errors.password = "Password is required.";
+    if (!String(formData.get("email") ?? "").trim()) errors.email = "Email is required.";
+    if (!formData.get("password")) errors.password = "Password is required.";
     setFieldErrors(errors);
     return Object.keys(errors).length === 0;
   }
 
-  async function handleSubmit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
+  async function handleSubmit(formData: FormData) {
     setFormError(null);
 
-    if (!validateClientSide()) return;
+    if (!validateClientSide(formData)) return;
 
     setStatus("submitting");
     try {
-      const formData = new FormData();
-      formData.set("email", email);
-      formData.set("password", password);
       // Drives session lifetime, not just a prefill — see `createSession`.
       if (remember) formData.set("remember", "on");
+      if (from) formData.set("from", from);
 
       const result = await login(formData);
 
@@ -88,8 +91,13 @@ export function LoginForm() {
       <p className="animate-rise-in stagger-2 mt-1.5 text-[0.95rem] text-text-secondary">
         Sign in to continue to your practice.
       </p>
+      {timedOut && (
+        <p role="status" className="mt-4 rounded-[var(--radius-md)] bg-info-bg px-3 py-2.5 text-sm font-medium text-info-text">
+          You were signed out because nobody was using this screen.
+        </p>
+      )}
 
-      <form noValidate onSubmit={handleSubmit} className="mt-7 flex flex-col gap-5">
+      <form noValidate {...formProps(handleSubmit)} className="mt-7 flex flex-col gap-5">
         <fieldset className="flex flex-col gap-4" disabled={isSubmitting}>
           <legend className="sr-only">Sign in</legend>
 
@@ -100,12 +108,11 @@ export function LoginForm() {
             <div className="auth-field relative">
               <input
                 id={`${formId}-email`}
+                name="email"
                 type="email"
                 autoComplete="email"
                 required
-                value={email}
-                onChange={(e) => {
-                  setEmail(e.target.value);
+                onChange={() => {
                   if (fieldErrors.email) setFieldErrors((prev) => ({ ...prev, email: undefined }));
                 }}
                 aria-invalid={!!fieldErrors.email}
@@ -136,12 +143,11 @@ export function LoginForm() {
             <div className="auth-field relative">
               <input
                 id={`${formId}-password`}
+                name="password"
                 type={showPassword ? "text" : "password"}
                 autoComplete="current-password"
                 required
-                value={password}
-                onChange={(e) => {
-                  setPassword(e.target.value);
+                onChange={() => {
                   if (fieldErrors.password) setFieldErrors((prev) => ({ ...prev, password: undefined }));
                 }}
                 aria-invalid={!!fieldErrors.password}
@@ -191,7 +197,7 @@ export function LoginForm() {
               >
                 {remember && <Check className="animate-pop-in h-3.5 w-3.5 text-white" strokeWidth={3} />}
               </span>
-              Remember me
+              Keep me signed in (patients)
             </button>
 
             <Link

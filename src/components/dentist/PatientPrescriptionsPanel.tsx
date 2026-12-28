@@ -15,6 +15,7 @@ import type { PrescriptionStatus } from "@/generated/prisma/client";
 import { formatClinicDate } from "@/lib/datetime";
 import { useClinicTimeZone } from "@/components/shell/ClinicTimeZone";
 import { useCan } from "@/components/auth/Permissions";
+import { attempt } from "@/lib/attempt";
 
 export interface PatientPrescriptionsPanelProps {
   patient: PatientAlerts & { id: string };
@@ -92,14 +93,14 @@ export function PatientPrescriptionsPanel({
     if (busy) return;
     setBusy(true);
     setError(null);
-    const result = await addPrescription({
+    const result = await attempt(addPrescription({
       patientId: patient.id,
       medication,
       dosage,
       quantity,
       instructions,
       confirmedAllergies,
-    });
+    }));
     setBusy(false);
     if (result.ok) {
       resetForm();
@@ -115,7 +116,7 @@ export function PatientPrescriptionsPanel({
   async function handleStatus(id: string, status: PrescriptionStatus) {
     setUpdatingId(id);
     setError(null);
-    const result = await setPrescriptionStatus(id, status);
+    const result = await attempt(setPrescriptionStatus(id, status));
     setUpdatingId(null);
     if (result.ok) router.refresh();
     else setError(result.error ?? "Couldn't update that prescription.");

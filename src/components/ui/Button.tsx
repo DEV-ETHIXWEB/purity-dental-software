@@ -36,28 +36,30 @@ const sizeClasses: Record<ButtonSize, string> = {
   icon: "h-10 w-10 p-0 justify-center",
 };
 
+/** The look of a button, for a link that should read as one. A button inside a link is two controls. */
+export function buttonClasses({
+  variant = "primary",
+  size = "md",
+  className,
+}: { variant?: ButtonVariant; size?: ButtonSize; className?: string } = {}): string {
+  return cn(
+    "inline-flex items-center rounded-[var(--radius-lg)] font-medium transition-colors",
+    "disabled:opacity-50 disabled:pointer-events-none",
+    "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-blue)]",
+    variantClasses[variant],
+    sizeClasses[size],
+    className,
+  );
+}
+
 /**
  * Base button primitive. Semi-rounded per the Purity style guide (not pill,
  * not sharp). Keep this free of business logic — compose it in feature
  * components instead of branching here.
  */
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant = "primary", size = "md", type = "button", ...props }, ref) => {
-    return (
-      <button
-        ref={ref}
-        type={type}
-        className={cn(
-          "inline-flex items-center rounded-[var(--radius-lg)] font-medium transition-colors",
-          "disabled:opacity-50 disabled:pointer-events-none",
-          "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-blue)]",
-          variantClasses[variant],
-          sizeClasses[size],
-          className,
-        )}
-        {...props}
-      />
-    );
-  },
+  ({ className, variant, size, type = "button", ...props }, ref) => (
+    <button ref={ref} type={type} className={buttonClasses({ variant, size, className })} {...props} />
+  ),
 );
 Button.displayName = "Button";

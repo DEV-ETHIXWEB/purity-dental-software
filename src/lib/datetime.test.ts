@@ -5,6 +5,7 @@ import {
   clinicParts,
   formatCalendarDate,
   formatClinicDate,
+  formatClinicDateTime,
   formatClinicTime,
 } from "@/lib/datetime";
 
@@ -66,5 +67,11 @@ describe("formatClinicTime", () => {
     const instant = new Date("2026-09-22T14:00:00Z");
     expect(formatClinicTime(instant, NY)).toBe("10:00 AM");
     expect(formatClinicTime(instant, IST)).toBe("7:30 PM");
+  });
+});
+
+describe("formatClinicDateTime", () => {
+  it("joins the date and time itself, so Safari can't write \"at\" between them", () => {
+    expect(formatClinicDateTime(new Date("2026-09-10T17:45:00Z"), NY)).toBe("Sep 10, 1:45 PM");
   });
 });

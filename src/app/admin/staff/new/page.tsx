@@ -24,7 +24,7 @@ export default async function NewStaffPage() {
         </Link>
         <h1 className="mt-2 text-2xl font-semibold text-text-primary">Add staff member</h1>
         <p className="text-sm text-text-secondary">
-          Creates a working account they can sign in with straight away.
+          They get a link to choose their own password.
         </p>
       </div>
 

@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/authorize";
 import type { UserPresence } from "@/generated/prisma/client";
+import { reportFailure } from "@/lib/report-failure";
 
 export interface SetPresenceResult {
   ok: boolean;
@@ -36,7 +37,8 @@ export async function setPresence(presence: UserPresence): Promise<SetPresenceRe
     revalidatePath("/", "layout");
 
     return { ok: true };
-  } catch {
+  } catch (error) {
+    reportFailure("setPresence", error);
     return { ok: false, error: "Couldn't update your status. Please try again." };
   }
 }

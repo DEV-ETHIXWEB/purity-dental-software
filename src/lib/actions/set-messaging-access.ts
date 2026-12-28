@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/auth/authorize";
 import { writeAuditLog } from "@/lib/auth/audit-log";
+import { reportFailure } from "@/lib/report-failure";
 
 export interface SetMessagingAccessResult {
   ok: boolean;
@@ -66,7 +67,8 @@ export async function setMessagingAccess(params: {
     }
 
     return { ok: true };
-  } catch {
+  } catch (error) {
+    reportFailure("setMessagingAccess", error);
     return { ok: false, error: "Couldn't update messaging access. Please try again." };
   }
 }

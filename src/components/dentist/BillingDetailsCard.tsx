@@ -12,6 +12,7 @@ import { updatePatientBilling } from "@/lib/actions/update-patient";
 import type { Patient } from "@/generated/prisma/client";
 import { formatClinicDate } from "@/lib/datetime";
 import { useClinicTimeZone } from "@/components/shell/ClinicTimeZone";
+import { attempt } from "@/lib/attempt";
 
 export interface BillingDetailsCardProps {
   patient: Patient;
@@ -39,7 +40,7 @@ export function BillingDetailsCard({ patient, canEdit = false }: BillingDetailsC
   async function handleSave() {
     setSaving(true);
     setError(null);
-    const result = await updatePatientBilling(patient.id, { insuranceProvider: provider, insurancePlan: plan });
+    const result = await attempt(updatePatientBilling(patient.id, { insuranceProvider: provider, insurancePlan: plan }));
     setSaving(false);
     if (result.ok) {
       setEditing(false);
@@ -98,7 +99,7 @@ export function BillingDetailsCard({ patient, canEdit = false }: BillingDetailsC
             <Input label="Insurance provider" value={provider} onChange={(e) => setProvider(e.target.value)} />
             <Input label="Insurance plan" value={plan} onChange={(e) => setPlan(e.target.value)} />
             {error && (
-              <p role="alert" className="text-sm text-error">
+              <p role="alert" className="text-sm text-error-text">
                 {error}
               </p>
             )}
@@ -107,8 +108,8 @@ export function BillingDetailsCard({ patient, canEdit = false }: BillingDetailsC
           <div className="flex items-center gap-3 text-sm">
             <InsuranceIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span className="text-text-primary">
-              {provider || "No insurance on file"}
-              {provider && plan ? ` — ${plan}` : ""}
+              {patient.insuranceProvider || "No insurance on file"}
+              {patient.insuranceProvider && patient.insurancePlan ? ` — ${patient.insurancePlan}` : ""}
             </span>
           </div>
         )}

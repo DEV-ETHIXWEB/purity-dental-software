@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Pencil, Check, X } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/Card";
@@ -26,34 +27,30 @@ import {
   TableHeaderCell,
   TableCell,
 } from "@/components/ui/Table";
-import { patientFullName, patientAge } from "@/lib/patient-format";
+import { patientFullName, patientAge, SEX_LABEL } from "@/lib/patient-format";
 import { formatCentsAsCurrency, invoiceNumber } from "@/lib/billing-format";
 import { updatePatientDemographics } from "@/lib/actions/update-patient";
-import type { InvoiceWithDetails } from "@/lib/data/billing";
+import type { InvoiceRow } from "@/lib/data/billing";
 import type { AppointmentWithPatientAndProvider } from "@/lib/data/appointments";
-import type { Patient, AppointmentStatus } from "@/generated/prisma/client";
-import { type BadgeTone } from "@/components/ui/Badge";
+import { STATUS_LABEL, STATUS_TONE } from "@/components/dentist/appointment-status-style";
+import { PatientAccessSection } from "@/components/receptionist/PatientAccessSection";
+import { displayStatusLabel, isUnresolvedPastVisit } from "@/lib/appointment-status";
+import type { PatientLogin } from "@/lib/data/patients";
+import type { Patient } from "@/generated/prisma/client";
 import { formatCalendarDate, formatClinicDate } from "@/lib/datetime";
 import { useClinicTimeZone } from "@/components/shell/ClinicTimeZone";
-
-const STATUS_TONE: Record<AppointmentStatus, BadgeTone> = {
-  SCHEDULED: "info",
-  CONFIRMED: "brand-blue",
-  CHECKED_IN: "brand-teal",
-  IN_PROGRESS: "warning",
-  COMPLETED: "success",
-  CANCELLED: "neutral",
-  NO_SHOW: "error",
-};
+import { attempt } from "@/lib/attempt";
 
 export interface ReceptionistPatientProfileViewProps {
   patient: Patient;
+  login: PatientLogin | null;
   appointments: AppointmentWithPatientAndProvider[];
-  invoices: InvoiceWithDetails[];
+  invoices: InvoiceRow[];
 }
 
 export function ReceptionistPatientProfileView({
   patient,
+  login,
   appointments,
   invoices,
 }: ReceptionistPatientProfileViewProps) {
@@ -61,19 +58,21 @@ export function ReceptionistPatientProfileView({
   const router = useRouter();
   const name = patientFullName(patient);
   const can = useCan();
-  // Editing name and phone writes through `updatePatientDemographics`.
-  const mayEdit = can("patients.manage");
+  const mayEdit = can("patients.register");
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [firstName, setFirstName] = useState(patient.firstName);
   const [lastName, setLastName] = useState(patient.lastName);
-  const [phone, setPhone] = useState(patient.phone ?? "");
+  const birthDate = patient.dateOfBirth.toISOString().slice(0, 10);
+  const [dateOfBirth, setDateOfBirth] = useState(birthDate);
+  const [sex, setSex] = useState<string>(patient.sex);
 
   function cancelEdit() {
     setFirstName(patient.firstName);
     setLastName(patient.lastName);
-    setPhone(patient.phone ?? "");
+    setDateOfBirth(birthDate);
+    setSex(patient.sex);
     setError(null);
     setEditing(false);
   }
@@ -81,7 +80,12 @@ export function ReceptionistPatientProfileView({
   async function handleSave() {
     setSaving(true);
     setError(null);
-    const result = await updatePatientDemographics(patient.id, { firstName, lastName, phone });
+    const result = await attempt(updatePatientDemographics(patient.id, {
+      firstName,
+      lastName,
+      dateOfBirth,
+      sex,
+    }));
     setSaving(false);
     if (result.ok) {
       setEditing(false);
@@ -102,10 +106,35 @@ export function ReceptionistPatientProfileView({
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <Input label="First name" value={firstName} onChange={(e) => setFirstName(e.target.value)} />
                   <Input label="Last name" value={lastName} onChange={(e) => setLastName(e.target.value)} />
-                  <Input label="Phone" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
+                  <Input
+                    label="Date of birth"
+                    type="date"
+                    value={dateOfBirth}
+                    onChange={(e) => setDateOfBirth(e.target.value)}
+                  />
+                  <div className="flex flex-col gap-1.5">
+                    <label htmlFor="patient-sex" className="text-sm font-medium text-text-primary">
+                      Sex on file
+                    </label>
+                    <select
+                      id="patient-sex"
+                      value={sex}
+                      onChange={(e) => setSex(e.target.value)}
+                      className="h-10 rounded-[var(--radius-md)] border border-border bg-surface px-3 text-sm text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-blue)]"
+                    >
+                      {patient.sex === "UNKNOWN" && (
+                        <option value="UNKNOWN" disabled>
+                          Select…
+                        </option>
+                      )}
+                      <option value="FEMALE">Female</option>
+                      <option value="MALE">Male</option>
+                      <option value="OTHER">Other</option>
+                    </select>
+                  </div>
                 </div>
                 {error && (
-                  <p role="alert" className="text-sm text-error">
+                  <p role="alert" className="text-sm text-error-text">
                     {error}
                   </p>
                 )}
@@ -116,7 +145,7 @@ export function ReceptionistPatientProfileView({
                 <p className="text-sm text-text-secondary">
                   {formatCalendarDate(patient.dateOfBirth)}{" "}
                   ({patientAge(patient)} yrs) ·{" "}
-                  {patient.sex === "MALE" ? "Male" : patient.sex === "FEMALE" ? "Female" : "Other"}
+                  {SEX_LABEL[patient.sex]}
                 </p>
               </>
             )}
@@ -163,6 +192,12 @@ export function ReceptionistPatientProfileView({
             <section className="p-4">
               <MedicalHistorySection patient={patient} />
             </section>
+            <PatientAccessSection
+              patientId={patient.id}
+              patientFirstName={patient.firstName}
+              contactEmail={patient.email}
+              login={login}
+            />
             <MessagingAccessSection
               patientId={patient.id}
               patientFirstName={patient.firstName}
@@ -214,8 +249,8 @@ export function ReceptionistPatientProfileView({
                               <TableCell className="text-text-primary">{appt.provider.name}</TableCell>
                               <TableCell className="text-text-primary">{appt.procedureType}</TableCell>
                               <TableCell>
-                                <Badge tone={STATUS_TONE[appt.status]}>
-                                  {appt.status.replace("_", " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase())}
+                                <Badge tone={isUnresolvedPastVisit(appt) ? "warning" : STATUS_TONE[appt.status]}>
+                                  {displayStatusLabel(appt, STATUS_LABEL)}
                                 </Badge>
                               </TableCell>
                             </TableRow>
@@ -250,7 +285,16 @@ export function ReceptionistPatientProfileView({
                           {invoices.map((invoice) => (
                             <TableRow key={invoice.id}>
                               <TableCell className="font-medium text-text-primary">
-                                {invoiceNumber(invoice)}
+                                {can("billing.view") ? (
+                                  <Link
+                                    href={`/receptionist/billing/invoices/${invoice.id}`}
+                                    className="touch-link rounded-[var(--radius-sm)] text-[var(--color-brand-blue-text)] hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-blue)]"
+                                  >
+                                    {invoiceNumber(invoice)}
+                                  </Link>
+                                ) : (
+                                  invoiceNumber(invoice)
+                                )}
                               </TableCell>
                               <TableCell className="text-text-secondary">
                                 {formatClinicDate(invoice.issuedAt, timeZone)}

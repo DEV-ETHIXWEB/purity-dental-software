@@ -9,7 +9,8 @@ import { prisma } from "@/lib/prisma";
  * so they need a route to be served from. Readable by any signed-in member of
  * the same organisation — these are the faces already shown in the top bar,
  * the team list and every appointment card, so the photo is no more sensitive
- * than the name beside it. The organisation scope still matters: it stops one
+ * than the name beside it. A patient gets staff photos and their own, never
+ * another patient's. The organisation scope still matters: it stops one
  * tenant enumerating another's staff by id.
  *
  * Route Handlers are directly invocable, so the session check is repeated here
@@ -27,7 +28,13 @@ export async function GET(_request: Request, { params }: { params: Promise<{ use
   }
 
   const user = await prisma.user.findFirst({
-    where: { id: userId, organizationId: session.user.organizationId },
+    where: {
+      id: userId,
+      organizationId: session.user.organizationId,
+      ...(session.user.role === "PATIENT" && userId !== session.user.id
+        ? { role: { not: "PATIENT" } }
+        : {}),
+    },
     select: { photoData: true, photoMimeType: true },
   });
 

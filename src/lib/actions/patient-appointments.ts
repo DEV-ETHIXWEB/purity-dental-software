@@ -1,24 +1,112 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
-
+import { after } from "next/server";
 import { requireRole } from "@/lib/auth/authorize";
 import { prisma } from "@/lib/prisma";
+import { PATIENT_PROCEDURES, minutesForProcedure } from "@/lib/appointment-options";
 import { createAppointment, moveAppointmentTo } from "@/lib/data/appointments";
+import { nextOpenings, type DayOpenings } from "@/lib/data/openings";
+import { getPracticeHours } from "@/lib/data/organization";
 import { getProviderById } from "@/lib/data/providers";
 import { getPatientForUser } from "@/lib/data/patients";
+import { clinicDayKey } from "@/lib/datetime";
+import { isDayKey } from "@/lib/practice-hours";
 import { writeAuditLog } from "@/lib/auth/audit-log";
+import { notifyClinicianVisit, notifyPatientVisit } from "@/lib/notify";
+import { revalidateSchedules } from "@/lib/revalidate";
+import { reportFailure } from "@/lib/report-failure";
+
+/**
+ * Booking, moving and cancelling from the patient portal.
+ *
+ * A patient chooses only what the visit is for, who it is with and one of the
+ * times on offer. How long it takes and whether the time is really free are
+ * worked out here, from the same rules that produced the list they picked from.
+ */
 
 interface ActionResult {
   ok: boolean;
   error?: string;
 }
 
-/** Resolves the signed-in PATIENT-role user's own clinical Patient record, or throws. */
-async function requireOwnPatientRecord(userId: string) {
-  const patient = await getPatientForUser(userId);
+const TIME_GONE = "That time is no longer available. Please pick another one.";
+
+/** The signed-in patient, or an error to show. */
+async function requirePatient() {
+  const session = await requireRole(["PATIENT"]);
+  const patient = await getPatientForUser(session.user.id);
   if (!patient) throw new Error("No patient record linked to this account.");
-  return patient;
+  return { session, organizationId: session.user.organizationId, patient };
+}
+
+/** A visit of the patient's own that hasn't started, so they may still change it. */
+async function findChangeableVisit(organizationId: string, patientId: string, appointmentId: string) {
+  const visit = await prisma.appointment.findFirst({
+    where: { id: appointmentId, organizationId, patientId },
+    select: { id: true, providerId: true, status: true, startTime: true, endTime: true },
+  });
+  if (!visit) return { error: "Appointment not found." } as const;
+  if ((visit.status !== "SCHEDULED" && visit.status !== "CONFIRMED") || visit.startTime <= new Date()) {
+    return { error: "This visit can no longer be changed online. Please call the practice." } as const;
+  }
+  return { visit } as const;
+}
+
+type OpeningsRequest =
+  | { providerId: string; procedureType: string; fromDay?: string }
+  | { appointmentId: string; fromDay?: string };
+
+/** Free times, for a new visit or for moving an existing one. */
+export async function listOpenings(
+  request: OpeningsRequest,
+): Promise<ActionResult & { days?: DayOpenings[] }> {
+  try {
+    const { organizationId, patient } = await requirePatient();
+    const hours = await getPracticeHours(organizationId);
+    const fromDay = request.fromDay && isDayKey(request.fromDay) ? request.fromDay : undefined;
+
+    if ("appointmentId" in request) {
+      const found = await findChangeableVisit(organizationId, patient.id, request.appointmentId);
+      if (found.error !== undefined) return { ok: false, error: found.error };
+      const { visit } = found;
+      const days = await nextOpenings({
+        organizationId,
+        providerId: visit.providerId,
+        patientId: patient.id,
+        hours,
+        durationMinutes: (visit.endTime.getTime() - visit.startTime.getTime()) / 60_000,
+        fromDay,
+        movingAppointmentId: visit.id,
+      });
+      return { ok: true, days };
+    }
+
+    const provider = await getProviderById(organizationId, request.providerId);
+    if (!provider) return { ok: false, error: "That provider is not available." };
+    const days = await nextOpenings({
+      organizationId,
+      providerId: provider.id,
+      patientId: patient.id,
+      hours,
+      durationMinutes: minutesForProcedure(request.procedureType),
+      fromDay,
+    });
+    return { ok: true, days };
+  } catch (error) {
+    reportFailure("listOpenings", error);
+    return { ok: false, error: "Couldn't load open times. Please try again." };
+  }
+}
+
+/** Whether `startTime` is one of the times on offer that day. */
+async function isOffered(
+  startTime: Date,
+  search: Omit<Parameters<typeof nextOpenings>[0], "fromDay" | "maxDays">,
+): Promise<boolean> {
+  if (Number.isNaN(startTime.getTime())) return false;
+  const dayKey = clinicDayKey(startTime, search.hours.timezone);
+  const [day] = await nextOpenings({ ...search, fromDay: dayKey, maxDays: 1 });
+  return day?.dayKey === dayKey && day.times.some((t) => t.getTime() === startTime.getTime());
 }
 
 /** Patient-portal "book a visit" flow — creates a real Appointment for the signed-in patient. */
@@ -26,73 +114,88 @@ export async function bookPatientAppointment(params: {
   providerId: string;
   procedureType: string;
   startTime: string;
-  endTime: string;
 }): Promise<ActionResult> {
   try {
-    const session = await requireRole(["PATIENT"]);
-    const patient = await requireOwnPatientRecord(session.user.id);
+    const { session, organizationId, patient } = await requirePatient();
 
-    // Re-check providerId against the caller's own organization — it's
-    // client-supplied (whichever dentist/hygienist the patient picked in the
-    // booking flow) and `requireRole` only proves who the *patient* is, not
-    // that the clinician they're booking belongs to the same organization.
-    const provider = await getProviderById(session.user.organizationId, params.providerId);
-    if (!provider) {
-      return { ok: false, error: "That provider is not available." };
+    if (!(PATIENT_PROCEDURES as readonly string[]).includes(params.procedureType)) {
+      return { ok: false, error: "Pick what the visit is for." };
     }
+    // Client-supplied, so re-read against the caller's own organization.
+    const provider = await getProviderById(organizationId, params.providerId);
+    if (!provider) return { ok: false, error: "That provider is not available." };
 
     const startTime = new Date(params.startTime);
-    const endTime = new Date(params.endTime);
-    const appointment = await createAppointment({
-      organizationId: session.user.organizationId,
+    const durationMinutes = minutesForProcedure(params.procedureType);
+    const slot = {
+      organizationId,
       patientId: patient.id,
       providerId: provider.id,
-      procedureType: params.procedureType,
-      startTime,
-      endTime,
-    });
-    if (!appointment) {
-      return { ok: false, error: "That time is no longer available. Please pick another slot." };
+    };
+    const hours = await getPracticeHours(organizationId);
+    if (!(await isOffered(startTime, { ...slot, hours, durationMinutes }))) {
+      return { ok: false, error: TIME_GONE };
     }
 
+    const booked = await createAppointment({
+      ...slot,
+      procedureType: params.procedureType,
+      startTime,
+      endTime: new Date(startTime.getTime() + durationMinutes * 60_000),
+    });
+    if (!booked.ok) return { ok: false, error: TIME_GONE };
+    const { id } = booked.value;
+
     await writeAuditLog({
-      organizationId: session.user.organizationId,
+      organizationId,
       actorUserId: session.user.id,
       action: "appointment.booked_by_patient",
       resourceType: "Appointment",
-      resourceId: appointment.id,
+      resourceId: id,
     });
 
+    after(() => Promise.all([notifyPatientVisit(id, "booked"), notifyClinicianVisit(id, "booked")]));
+    revalidateSchedules();
     return { ok: true };
-  } catch {
+  } catch (error) {
+    reportFailure("bookPatientAppointment", error);
     return { ok: false, error: "Couldn't book this appointment. Please try again." };
   }
 }
 
-/** Patient-portal "cancel" action — only lets a patient cancel their own appointment. */
+/** Patient-portal "cancel" action — only a visit of their own that is still ahead. */
 export async function cancelPatientAppointment(appointmentId: string): Promise<ActionResult> {
   try {
-    const session = await requireRole(["PATIENT"]);
-    const patient = await requireOwnPatientRecord(session.user.id);
+    const { session, organizationId, patient } = await requirePatient();
 
+    const found = await findChangeableVisit(organizationId, patient.id, appointmentId);
+    if (found.error !== undefined) return { ok: false, error: found.error };
+    const { visit } = found;
+
+    // Matched on the status just read, in case the practice checked them in meanwhile.
     const result = await prisma.appointment.updateMany({
-      where: { id: appointmentId, organizationId: session.user.organizationId, patientId: patient.id },
+      where: { id: visit.id, status: visit.status },
       data: { status: "CANCELLED" },
     });
     if (result.count === 0) {
-      return { ok: false, error: "Appointment not found." };
+      return { ok: false, error: "This visit has just changed. Please refresh and try again." };
     }
 
     await writeAuditLog({
-      organizationId: session.user.organizationId,
+      organizationId,
       actorUserId: session.user.id,
       action: "appointment.cancelled_by_patient",
       resourceType: "Appointment",
-      resourceId: appointmentId,
+      resourceId: visit.id,
     });
 
+    after(() =>
+      Promise.all([notifyPatientVisit(visit.id, "cancelled"), notifyClinicianVisit(visit.id, "cancelled")]),
+    );
+    revalidateSchedules();
     return { ok: true };
-  } catch {
+  } catch (error) {
+    reportFailure("cancelPatientAppointment", error);
     return { ok: false, error: "Couldn't cancel this appointment. Please try again." };
   }
 }
@@ -101,66 +204,54 @@ export async function cancelPatientAppointment(appointmentId: string): Promise<A
  * Move an existing upcoming appointment to a new slot. Kept separate from
  * cancel-then-rebook so the row (and its id, notes and history) survives the
  * change — and so a patient can't lose their slot if the rebook half failed.
- *
- * The appointment is re-fetched scoped to the caller's own patient record, so
- * an id from someone else's booking resolves to nothing.
  */
 export async function reschedulePatientAppointment(params: {
   appointmentId: string;
   startTime: string;
-  endTime: string;
 }): Promise<ActionResult> {
   try {
-    const session = await requireRole(["PATIENT"]);
-    const patient = await requireOwnPatientRecord(session.user.id);
+    const { session, organizationId, patient } = await requirePatient();
 
-    const appointment = await prisma.appointment.findFirst({
-      where: {
-        id: params.appointmentId,
-        organizationId: session.user.organizationId,
-        patientId: patient.id,
-      },
-      select: { id: true, providerId: true, status: true, startTime: true },
-    });
-    if (!appointment) return { ok: false, error: "Appointment not found." };
-    if (appointment.status === "CANCELLED" || appointment.status === "COMPLETED") {
-      return { ok: false, error: "That visit can no longer be changed." };
-    }
+    const found = await findChangeableVisit(organizationId, patient.id, params.appointmentId);
+    if (found.error !== undefined) return { ok: false, error: found.error };
+    const { visit } = found;
 
     const startTime = new Date(params.startTime);
-    const endTime = new Date(params.endTime);
-    if (Number.isNaN(startTime.getTime()) || endTime <= startTime) {
-      return { ok: false, error: "Pick a valid time." };
-    }
-    if (startTime < new Date()) {
-      return { ok: false, error: "Pick a time in the future." };
-    }
+    const durationMs = visit.endTime.getTime() - visit.startTime.getTime();
+    const slot = { organizationId, patientId: patient.id, providerId: visit.providerId };
+    const offered = await isOffered(startTime, {
+      ...slot,
+      hours: await getPracticeHours(organizationId),
+      durationMinutes: durationMs / 60_000,
+      movingAppointmentId: visit.id,
+    });
+    if (!offered) return { ok: false, error: TIME_GONE };
 
     const moved = await moveAppointmentTo({
-      organizationId: session.user.organizationId,
-      appointmentId: appointment.id,
-      providerId: appointment.providerId,
+      ...slot,
+      appointmentId: visit.id,
       startTime,
-      endTime,
+      endTime: new Date(startTime.getTime() + durationMs),
       // Back to SCHEDULED: a previously confirmed visit needs re-confirming
       // by the practice once the patient moves it.
       status: "SCHEDULED",
     });
-    if (!moved) return { ok: false, error: "That time is no longer available. Please pick another slot." };
+    if (!moved.ok) return { ok: false, error: TIME_GONE };
 
     await writeAuditLog({
-      organizationId: session.user.organizationId,
+      organizationId,
       actorUserId: session.user.id,
       action: "appointment.rescheduled_by_patient",
       resourceType: "Appointment",
-      resourceId: appointment.id,
-      metadata: { from: appointment.startTime.toISOString(), to: startTime.toISOString() },
+      resourceId: visit.id,
+      metadata: { from: visit.startTime.toISOString(), to: startTime.toISOString() },
     });
 
-    revalidatePath("/patient/appointments");
-    revalidatePath("/patient/dashboard");
+    after(() => Promise.all([notifyPatientVisit(visit.id, "moved"), notifyClinicianVisit(visit.id, "moved")]));
+    revalidateSchedules();
     return { ok: true };
-  } catch {
+  } catch (error) {
+    reportFailure("reschedulePatientAppointment", error);
     return { ok: false, error: "Couldn't move that appointment. Please try again." };
   }
 }

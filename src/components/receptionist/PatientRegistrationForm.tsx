@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useState, type FormEvent } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Loader2, CheckCircle2 } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
@@ -8,7 +9,8 @@ import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
 import { MedicalHistoryFields } from "@/components/dentist/MedicalHistoryFields";
 import { cn } from "@/lib/cn";
-import { registerPatient } from "@/lib/actions/register-patient";
+import { registerPatient, type PossibleDuplicate } from "@/lib/actions/register-patient";
+import { formatCalendarDate } from "@/lib/datetime";
 import {
   patientRegistrationSchema,
   type PatientRegistrationFormValues,
@@ -26,7 +28,7 @@ const EMPTY_FORM: PatientRegistrationFormValues = {
   firstName: "",
   lastName: "",
   dateOfBirth: "",
-  sex: "FEMALE",
+  sex: "",
   phone: "",
   email: "",
   insuranceProvider: "",
@@ -37,19 +39,7 @@ const EMPTY_FORM: PatientRegistrationFormValues = {
   noKnownAllergies: false,
 };
 
-/**
- * Multi-field new-patient registration form. Client-side validated with zod
- * (required fields, email/phone format, DOB must be a real, non-future,
- * plausible date) with inline field-level errors, then submitted to the
- * `registerPatient` Server Action (`src/lib/actions/register-patient.ts`),
- * which independently re-validates and re-authorizes server-side — see
- * that file's header comment for why the Server Action can't rely on this
- * client-side check or on middleware alone.
- *
- * The action performs a real Prisma write, scoped to the signed-in
- * receptionist's own organization; a database-unavailable error surfaces
- * here as a clear message rather than a raw 500/stack trace.
- */
+/** New-patient form. The same rules run here and in `registerPatient`, and that one is the check that counts. */
 export function PatientRegistrationForm() {
   const router = useRouter();
   const formId = useId();
@@ -57,9 +47,11 @@ export function PatientRegistrationForm() {
   const [errors, setErrors] = useState<PatientRegistrationErrors>({});
   const [status, setStatus] = useState<"idle" | "submitting" | "success" | "error">("idle");
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [duplicates, setDuplicates] = useState<PossibleDuplicate[]>([]);
 
   function setFields(change: Partial<PatientRegistrationFormValues>) {
     setValues((prev) => ({ ...prev, ...change }));
+    setDuplicates([]);
     // Clear that field's error as soon as the person edits it again, rather
     // than making them resubmit to find out it's fixed.
     setErrors((prev) => {
@@ -76,8 +68,7 @@ export function PatientRegistrationForm() {
     setFields({ [field]: value });
   }
 
-  async function handleSubmit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
+  async function submit(confirmedNew: boolean) {
     setSubmitError(null);
 
     const result = patientRegistrationSchema.safeParse(values);
@@ -105,12 +96,19 @@ export function PatientRegistrationForm() {
       // As typed, not as parsed: the action runs the same schema over it.
       const formPayload = new FormData();
       for (const [key, value] of Object.entries(values)) formPayload.set(key, String(value));
+      if (confirmedNew) formPayload.set("confirmedNew", "true");
 
       const actionResult = await registerPatient(formPayload);
 
       if (actionResult.status === "success") {
         setStatus("success");
         router.push(`/receptionist/patients/${actionResult.patientId}`);
+        return;
+      }
+
+      if (actionResult.status === "duplicate") {
+        setStatus("idle");
+        setDuplicates(actionResult.matches);
         return;
       }
 
@@ -136,7 +134,13 @@ export function PatientRegistrationForm() {
         </CardDescription>
       </CardHeader>
       <CardContent>
-        <form noValidate onSubmit={handleSubmit} className="flex flex-col gap-6">
+        <form
+          noValidate
+          onSubmit={(e: FormEvent<HTMLFormElement>) => {
+            e.preventDefault();
+            void submit(false);
+          }}
+          className="flex flex-col gap-6">
           <fieldset className="flex flex-col gap-4" disabled={isSubmitting}>
             <legend className="mb-1 text-sm font-semibold text-text-primary">Personal Information</legend>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -185,6 +189,9 @@ export function PatientRegistrationForm() {
                     errors.sex && "border-error",
                   )}
                 >
+                  <option value="" disabled>
+                    Select…
+                  </option>
                   {SEX_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
                       {opt.label}
@@ -216,8 +223,7 @@ export function PatientRegistrationForm() {
               />
               <FormField
                 id={`${formId}-email`}
-                label="Email"
-                required
+                label="Email (needed for online access)"
                 type="email"
                 value={values.email}
                 error={errors.email}
@@ -232,7 +238,7 @@ export function PatientRegistrationForm() {
             <legend className="mb-1 text-sm font-semibold text-text-primary">
               Medical history{" "}
               <span className="font-normal text-text-secondary">
-                — not asked yet? Leave it blank and the record will say so
+                (not asked yet? Leave it blank and the record will say so)
               </span>
             </legend>
             <MedicalHistoryFields idPrefix={formId} values={values} onChange={setFields} errors={errors} />
@@ -241,7 +247,7 @@ export function PatientRegistrationForm() {
           <fieldset className="flex flex-col gap-4" disabled={isSubmitting}>
             <legend className="mb-1 text-sm font-semibold text-text-primary">
               Insurance{" "}
-              <span className="font-normal text-text-secondary">— leave blank for self-pay</span>
+              <span className="font-normal text-text-secondary">(leave blank for self-pay)</span>
             </legend>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <FormField
@@ -269,8 +275,44 @@ export function PatientRegistrationForm() {
             </p>
           )}
 
+          {duplicates.length > 0 && (
+            <div role="alert" className="flex flex-col gap-3 rounded-[var(--radius-lg)] bg-warning-bg p-4">
+              <p className="text-sm font-medium text-warning-text">
+                {duplicates.length === 1 ? "Someone like this is" : "People like this are"} already on file.
+                Open the record to check before adding another.
+              </p>
+              <ul className="flex flex-col gap-2">
+                {duplicates.map((match) => (
+                  <li key={match.id}>
+                    <Link
+                      href={`/receptionist/patients/${match.id}`}
+                      className="flex flex-wrap items-baseline gap-x-2 rounded-[var(--radius-md)] border border-border bg-surface px-3 py-2.5 text-sm hover:border-border-strong focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-blue)]"
+                    >
+                      <span className="font-medium text-text-primary">{match.name}</span>
+                      <span className="text-text-secondary">
+                        Born {formatCalendarDate(match.dateOfBirth)}
+                        {match.phone && ` · ${match.phone}`}
+                        {match.archived && " · Archived"}
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="self-start"
+                disabled={isSubmitting}
+                onClick={() => void submit(true)}
+              >
+                This is a different person, register
+              </Button>
+            </div>
+          )}
+
           <div className="flex items-center gap-3">
-            <Button type="submit" disabled={isSubmitting}>
+            <Button type="submit" disabled={isSubmitting || duplicates.length > 0}>
               {status === "submitting" && (
                 <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
               )}

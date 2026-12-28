@@ -43,21 +43,12 @@ export function CashflowTrendChart({ data }: CashflowTrendChartProps) {
 
   return (
     /*
-     * Twelve months will not fit legibly across a phone: at 375px each
-     * label gets ~20px, so "Jan".."Dec" collide. Rather than shrink the
-     * type to unreadable or drop months, the plot keeps a usable minimum
-     * width and scrolls horizontally below `sm` — the same treatment wide
-     * tables get. From `sm:` up nothing changes: the min-width is lifted
-     * and overflow returns to visible so the hover tooltip is never
-     * clipped (setting overflow-x alone would compute overflow-y to auto
-     * and cut the tooltip off).
+     * Fits a 360px phone. Anything narrower scrolls sideways instead of
+     * squeezing 12 month names into each other. From `sm:` up overflow is
+     * visible, so the tooltip is never cut off.
      */
-    <div className="-mx-1 overflow-x-auto px-1 sm:mx-0 sm:overflow-x-visible sm:px-0">
-      {/* 540px forced a sideways scroll inside the card on a 375px phone.
-          280px fits a 375px phone's card (~311px of plot) with no scroll, and still the narrowest supported viewport, and the chart is an
-          SVG with a viewBox so it scales rather than clipping; the scroller
-          above still catches anything narrower. */}
-      <div className="min-w-[280px] sm:min-w-[540px] lg:min-w-0">
+    <div className="-mx-1 overflow-x-auto overflow-y-hidden px-1 sm:mx-0 sm:overflow-visible sm:px-0">
+      <div className="min-w-[220px] sm:min-w-[540px] lg:min-w-0">
       <div
         className="relative"
         onMouseLeave={() => setActiveIndex(null)}

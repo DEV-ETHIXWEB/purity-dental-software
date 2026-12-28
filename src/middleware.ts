@@ -37,8 +37,9 @@ const SESSION_COOKIE_NAME = "purity_session";
 
 // Path prefixes gated to a single role. The Dentist portal is the one
 // root-level portal (no `/dentist` prefix) — its routes are the bare
-// `/dashboard`, `/schedule`, `/patients`, `/billing`, `/settings` prefixes.
-const DENTIST_PREFIXES = ["/dashboard", "/schedule", "/patients", "/billing", "/settings"];
+// `/dashboard`, `/schedule`, `/patients`, `/messages`, `/billing`, `/settings`
+// prefixes.
+const DENTIST_PREFIXES = ["/dashboard", "/schedule", "/patients", "/messages", "/billing", "/settings"];
 const HYGIENIST_PREFIX = "/hygienist";
 const RECEPTIONIST_PREFIX = "/receptionist";
 const PATIENT_PREFIX = "/patient";
@@ -94,6 +95,8 @@ export function middleware(request: NextRequest) {
 
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set("x-nonce", nonce);
+  // Lets a page whose session has ended send people back to it after signing in.
+  requestHeaders.set("x-path", pathname + request.nextUrl.search);
   requestHeaders.set("Content-Security-Policy", csp);
 
   const response = routeGuard(request, pathname, requestHeaders);
@@ -120,7 +123,7 @@ function routeGuard(
 
   if (!hasSessionCookie(request)) {
     const loginUrl = new URL("/login", request.url);
-    loginUrl.searchParams.set("from", pathname);
+    loginUrl.searchParams.set("from", pathname + request.nextUrl.search);
     return NextResponse.redirect(loginUrl);
   }
 
@@ -145,29 +148,17 @@ function routeGuard(
  * Next's own documented guidance (React's dev build uses `eval` for
  * enhanced error stack reconstruction; production React/Next never do).
  *
- * `next/image` sets a `style="color:transparent"` attribute on its
- * underlying <img> (this repo's own components carry no inline `style=` —
- * every data-driven size/gradient uses SVG attributes or a named CSS class,
- * see globals.css). This was previously left blocked and written off as
- * console noise, which undersold it: a nonce can never authorise a style
- * *attribute*, because CSP excludes attributes from nonce matching. So the
- * browser dropped the declaration while React's client render still
- * expected `{color: "transparent"}` — one hydration mismatch logged per
- * image, up to 18 on an avatar-heavy page, on every route in every portal.
+ * Style *attributes* can't carry a nonce, so `style-src-attr` lists the only
+ * two this app ever sends, by the hash of their exact text. This repo's own
+ * components have none; both come from the framework:
  *
- * `style-src-attr` fixes it at the narrowest scope the spec allows. When
- * that directive is present, style *attributes* are matched against it
- * alone — so attributes are now governed by the single hash below and
- * nothing else, while `style-src` keeps governing <style> elements and
- * stylesheets by nonce as before. `unsafe-hashes` is the keyword that lets
- * a hash apply to an attribute at all; it widens nothing beyond the listed
- * digest. The permitted declaration is a fixed, non-user-controlled string
- * that executes nothing and reflects no input, so the worst an injection
- * could achieve with it is transparent text. Browsers without
- * `style-src-attr` support fall back to `style-src` and keep blocking it,
- * exactly as before.
+ *   - `color:transparent`, on every `next/image`
+ *   - `display:none`, on the holder React streams pieces of an SVG into
  *
- * If the hash ever stops matching, read the blocked declaration out of the
+ * Both are fixed strings that run nothing and reflect no input. Browsers
+ * without `style-src-attr` fall back to `style-src` and block them.
+ *
+ * If a hash ever stops matching, read the blocked declaration out of the
  * CSP violation report and recompute it — do not reach for `unsafe-inline`.
  *
  * `unsafe-inline` was previously listed here for style-src in development,
@@ -184,9 +175,8 @@ function buildCsp(nonce: string): string {
     `default-src 'self'`,
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDev ? " 'unsafe-eval'" : ""}`,
     `style-src 'self' 'nonce-${nonce}'`,
-    // sha256 of exactly `color:transparent` — the only style attribute the
-    // app emits, from next/image. See the note above before changing this.
-    `style-src-attr 'unsafe-hashes' 'sha256-zlqnbDt84zf1iSefLU/ImC54isoprH/MRiVZGskwexk='`,
+    // `color:transparent` and `display:none`. See the note above before changing these.
+    `style-src-attr 'unsafe-hashes' 'sha256-zlqnbDt84zf1iSefLU/ImC54isoprH/MRiVZGskwexk=' 'sha256-aqNNdDLnnrDOnTNdkJpYlAxKVJtLt9CtFLklmInuUAE='`,
     `img-src 'self' blob: data:`,
     // next/font/google self-hosts font files at build time (no runtime
     // request to Google's CDN), so 'self' is sufficient here.

@@ -1,27 +1,29 @@
 "use client";
 
-import { useId, useState, type FormEvent } from "react";
+import { useId, useState } from "react";
 import Link from "next/link";
 import { Loader2, CheckCircle2 } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
+import { cn } from "@/lib/cn";
 import { requestPasswordReset } from "@/lib/actions/password-reset";
+import { formProps } from "@/lib/form-props";
 
-export function ForgotPasswordForm() {
+export function ForgotPasswordForm({ emailsLinks }: { emailsLinks: boolean }) {
   const formId = useId();
-  const [email, setEmail] = useState("");
   const [status, setStatus] = useState<"idle" | "submitting" | "done">("idle");
   const [message, setMessage] = useState<string | null>(null);
 
-  async function handleSubmit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
+  async function handleSubmit(formData: FormData) {
     setStatus("submitting");
-    const formData = new FormData();
-    formData.set("email", email);
-    const result = await requestPasswordReset(formData);
+    const result = await requestPasswordReset(formData).catch(() => ({
+      status: "error" as const,
+      message: "Couldn't send your request. Please try again.",
+    }));
     setMessage(result.message);
-    setStatus("done");
+    // A mistyped address can be put right and sent again.
+    setStatus(result.status === "success" ? "done" : "idle");
   }
 
   return (
@@ -29,32 +31,33 @@ export function ForgotPasswordForm() {
       <CardHeader className="flex-col items-start gap-1 pt-4">
         <CardTitle className="text-xl">Reset your password</CardTitle>
         <CardDescription>
-          {/* No email provider is configured yet, so this must not promise
-              a message that never arrives — see `password-reset.ts`. */}
-          Enter your account email. Email delivery isn&apos;t set up yet, so contact the
-          practice if you need your password reset right away.
+          {emailsLinks
+            ? "Enter your account email and we'll send you a link to choose a new password."
+            : "Enter your account email. This practice doesn't send reset emails yet, so if you're in a hurry, contact them: a member of staff can give you a link."}
         </CardDescription>
       </CardHeader>
       <CardContent>
-        <form noValidate onSubmit={handleSubmit} className="flex flex-col gap-5">
+        <form noValidate {...formProps(handleSubmit)} className="flex flex-col gap-5">
           <fieldset disabled={status === "submitting" || status === "done"} className="flex flex-col gap-4">
             <legend className="sr-only">Request password reset</legend>
             <Input
               id={`${formId}-email`}
               label="Email"
+              name="email"
               type="email"
               autoComplete="email"
               required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
               placeholder="you@example.com"
             />
           </fieldset>
 
           {message && (
             <p
-              role="status"
-              className="flex items-center gap-2 rounded-[var(--radius-md)] bg-surface-sunken px-3 py-2 text-sm font-medium text-text-primary"
+              role={status === "done" ? "status" : "alert"}
+              className={cn(
+                "flex items-center gap-2 rounded-[var(--radius-md)] px-3 py-2 text-sm font-medium",
+                status === "done" ? "bg-surface-sunken text-text-primary" : "bg-error-bg text-error-text",
+              )}
             >
               {status === "done" && <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />}
               {message}

@@ -21,6 +21,10 @@ const nextConfig: NextConfig = {
   // done in src/middleware.ts.
   poweredByHeader: false,
 
+  // Room for the largest upload the app takes (see src/lib/upload-limits.ts).
+  // The default is 1 MB, which is smaller than most phone photos and X-rays.
+  experimental: { serverActions: { bodySizeLimit: "4.5mb" } },
+
   // The dev-only route indicator (a <nextjs-portal> element `next dev`
   // injects at the top of <body>) sits near the sidebar logo and reads as
   // a broken/placeholder image at a glance. It never renders in production

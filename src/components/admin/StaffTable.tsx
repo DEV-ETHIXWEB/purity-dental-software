@@ -151,10 +151,12 @@ export function StaffTable({
                     )}
                   </TableCell>
                   <TableCell>
-                    {member.isActive ? (
+                    {!member.isActive ? (
+                      <Badge tone="neutral">Deactivated</Badge>
+                    ) : member.passwordSetAt ? (
                       <Badge tone="success">Active</Badge>
                     ) : (
-                      <Badge tone="neutral">Deactivated</Badge>
+                      <Badge tone="warning">Invited</Badge>
                     )}
                   </TableCell>
                 </TableRow>
@@ -192,7 +194,11 @@ export function StaffTable({
                 </span>
                 <span className="flex shrink-0 flex-col items-end gap-1">
                   <Badge tone={ROLE_TONE[member.role]}>{ROLE_LABELS[member.role]}</Badge>
-                  {!member.isActive && <Badge tone="neutral">Deactivated</Badge>}
+                  {!member.isActive ? (
+                    <Badge tone="neutral">Deactivated</Badge>
+                  ) : (
+                    !member.passwordSetAt && <Badge tone="warning">Invited</Badge>
+                  )}
                 </span>
               </Link>
             </li>

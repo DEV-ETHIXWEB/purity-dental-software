@@ -1,126 +1,122 @@
 "use client";
 
-import { useId, useState, type FormEvent } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Loader2, CheckCircle2 } from "lucide-react";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
-import { PasswordInput } from "@/components/ui/PasswordInput";
+import { CheckCircle2, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
-import { resetPassword } from "@/lib/actions/password-reset";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/Card";
+import { Input } from "@/components/ui/Input";
+import { PasswordInput } from "@/components/ui/PasswordInput";
+import { resetPassword, type ResetPasswordResult } from "@/lib/actions/password-reset";
+import { formProps } from "@/lib/form-props";
+import { PASSWORD_HINT } from "@/lib/validation/auth";
 
-interface FieldErrors {
-  password?: string;
-  confirmPassword?: string;
+export interface ResetPasswordFormProps {
+  token: string;
+  /** Someone the practice has just invited, choosing their first password. */
+  isNewAccount: boolean;
+  /** Invited patients confirm who they are: their link may have been handed over on paper. */
+  asksBirthDate: boolean;
 }
 
-export function ResetPasswordForm({ token }: { token: string }) {
+export function ResetPasswordForm({ token, isNewAccount, asksBirthDate }: ResetPasswordFormProps) {
   const router = useRouter();
-  const formId = useId();
-  const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
-  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
-  const [formError, setFormError] = useState<string | null>(null);
-  const [status, setStatus] = useState<"idle" | "submitting" | "success">("idle");
+  const [submitting, setSubmitting] = useState(false);
+  const [result, setResult] = useState<ResetPasswordResult | null>(null);
+  const isDone = result?.status === "success";
+  const fieldErrors = result?.status === "error" ? (result.fieldErrors ?? {}) : {};
 
-  async function handleSubmit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    setFormError(null);
-    setFieldErrors({});
-
-    if (!token) {
-      setFormError("This reset link is missing its token. Please request a new one.");
-      return;
-    }
-
-    setStatus("submitting");
-    const formData = new FormData();
+  async function handleSubmit(formData: FormData) {
+    if (submitting || isDone) return;
     formData.set("token", token);
-    formData.set("password", password);
-    formData.set("confirmPassword", confirmPassword);
-
-    const result = await resetPassword(formData);
-
-    if (result.status === "success") {
-      setStatus("success");
-      setTimeout(() => router.push("/login"), 1500);
-      return;
-    }
-
-    setFormError(result.message);
-    if (result.fieldErrors) {
-      setFieldErrors(result.fieldErrors as FieldErrors);
-    }
-    setStatus("idle");
+    setSubmitting(true);
+    setResult(null);
+    const answer = await resetPassword(formData).catch(() => ({
+      status: "error" as const,
+      message: "Couldn't save your password. Please try again.",
+    }));
+    setResult(answer);
+    setSubmitting(false);
+    if (answer.status === "success") window.setTimeout(() => router.push("/login"), 1500);
   }
-
-  const isSubmitting = status === "submitting" || status === "success";
 
   return (
     <Card className="p-2">
       <CardHeader className="flex-col items-start gap-1 pt-4">
-        <CardTitle className="text-xl">Set a new password</CardTitle>
-        <CardDescription>Choose a new password for your account.</CardDescription>
+        <CardTitle className="text-xl">{isNewAccount ? "Set up your account" : "Set a new password"}</CardTitle>
+        <CardDescription>
+          {isNewAccount
+            ? "Choose a password. You'll use it with your email to sign in."
+            : "Choose a new password for your account."}
+        </CardDescription>
       </CardHeader>
       <CardContent>
-        <form noValidate onSubmit={handleSubmit} className="flex flex-col gap-5">
-          <fieldset disabled={isSubmitting} className="flex flex-col gap-4">
-            <legend className="sr-only">New password</legend>
-            <div className="flex flex-col gap-1.5">
-              <PasswordInput
-                id={`${formId}-password`}
-                label="New password"
-                autoComplete="new-password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                aria-invalid={!!fieldErrors.password}
-                hint="At least 10 characters, with an uppercase letter, a lowercase letter, and a number."
-              />
-              {fieldErrors.password && (
-                <p role="alert" className="text-xs font-medium text-error-text">
-                  {fieldErrors.password}
-                </p>
-              )}
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <PasswordInput
-                id={`${formId}-confirmPassword`}
-                label="Confirm new password"
-                autoComplete="new-password"
-                required
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                aria-invalid={!!fieldErrors.confirmPassword}
-              />
-              {fieldErrors.confirmPassword && (
-                <p role="alert" className="text-xs font-medium text-error-text">
-                  {fieldErrors.confirmPassword}
-                </p>
-              )}
-            </div>
-          </fieldset>
+        <form noValidate {...formProps(handleSubmit)} className="flex flex-col gap-5">
+          <div className="flex flex-col gap-4">
+            {asksBirthDate && (
+              <div className="flex flex-col gap-1.5">
+                <Input
+                  label="Your date of birth"
+                  name="dateOfBirth"
+                  type="date"
+                  autoComplete="bday"
+                  required
+                  aria-invalid={fieldErrors.dateOfBirth ? true : undefined}
+                  hint="So we know it's you."
+                />
+                {fieldErrors.dateOfBirth && (
+                  <p role="alert" className="text-xs font-medium text-error-text">
+                    {fieldErrors.dateOfBirth}
+                  </p>
+                )}
+              </div>
+            )}
+            <PasswordInput
+              label="New password"
+              name="password"
+              autoComplete="new-password"
+              required
+              hint={PASSWORD_HINT}
+              error={fieldErrors.password}
+            />
+            <PasswordInput
+              label="Confirm new password"
+              name="confirmPassword"
+              autoComplete="new-password"
+              required
+              error={fieldErrors.confirmPassword}
+            />
+          </div>
 
-          {formError && (
-            <p role="alert" className="rounded-[var(--radius-md)] bg-error-bg px-3 py-2 text-sm font-medium text-error-text">
-              {formError}
+          {result?.status === "error" && !result.fieldErrors && (
+            <p
+              role="alert"
+              className="rounded-[var(--radius-md)] bg-error-bg px-3 py-2 text-sm font-medium text-error-text"
+            >
+              {result.message}
             </p>
           )}
-          {status === "success" && (
-            <p role="status" className="flex items-center gap-2 rounded-[var(--radius-md)] bg-surface-sunken px-3 py-2 text-sm font-medium text-text-primary">
+          {isDone && (
+            <p
+              role="status"
+              className="flex items-center gap-2 rounded-[var(--radius-md)] bg-surface-sunken px-3 py-2 text-sm font-medium text-text-primary"
+            >
               <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-              Password reset. Redirecting to sign in…
+              Your password is set. Taking you to sign in…
             </p>
           )}
 
           <div className="flex flex-col gap-3">
-            <Button type="submit" disabled={isSubmitting} className="justify-center">
-              {status === "submitting" && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />}
-              {status === "submitting" ? "Resetting…" : "Reset password"}
+            <Button type="submit" disabled={submitting || isDone} className="justify-center">
+              {submitting && (
+                <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+              )}
+              {submitting ? "Saving…" : "Save password"}
             </Button>
             <Link
               href="/login"
-              className="text-center text-sm font-medium text-text-secondary hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-blue)] rounded-[var(--radius-sm)]"
+              className="rounded-[var(--radius-sm)] text-center text-sm font-medium text-text-secondary hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-blue)]"
             >
               Back to sign in
             </Link>

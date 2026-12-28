@@ -3,13 +3,12 @@ import Link from "next/link";
 import { DollarSign, Clock, CheckCircle2, AlertTriangle } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
 import { StatStrip } from "@/components/ui/StatStrip";
-import { DollarIconFilled } from "@/components/ui/icons/purity-icons";
 import { CashflowTrendChart } from "@/components/dentist/CashflowTrendChart";
 import { CollectionRateRing } from "@/components/dentist/CollectionRateRing";
 import { OutstandingByAgeChart } from "@/components/dentist/OutstandingByAgeChart";
 import { RecentTransactionsList } from "@/components/dentist/RecentTransactionsList";
 import { requirePagePermission } from "@/lib/auth/require-portal";
-import { billingSummary, cashflowTrend, outstandingByAge, listInvoices } from "@/lib/data/billing";
+import { billingSummary, cashflowTrend, outstandingByAge, recentInvoices } from "@/lib/data/billing";
 import { formatCentsAsCurrency } from "@/lib/billing-format";
 import { clinicTimeZone } from "@/lib/data/organization";
 
@@ -23,39 +22,33 @@ export default async function HygienistBillingDashboardPage() {
   const timeZone = await clinicTimeZone(session.user.organizationId);
   const { organizationId } = session.user;
 
-  const [summary, trend, byAge, invoices] = await Promise.all([
+  const [summary, trend, byAge, recent] = await Promise.all([
     billingSummary(organizationId),
     cashflowTrend(organizationId),
     outstandingByAge(organizationId),
-    listInvoices(organizationId),
+    recentInvoices(organizationId),
   ]);
-  const recent = invoices.slice(0, 5);
 
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-3">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-surface-muted">
-            <DollarIconFilled className="h-5 w-5" aria-hidden="true" />
-          </span>
-          <div>
-            <h1 className="text-2xl font-semibold text-text-primary">Billing</h1>
-            <p className="text-sm text-text-secondary">Overview of the practice&apos;s revenue and collections.</p>
-          </div>
+        <div>
+          <h1 className="text-2xl font-semibold text-text-primary">Billing</h1>
+          <p className="text-sm text-text-secondary">Overview of the practice&apos;s revenue and collections.</p>
         </div>
         <Link
           href="/hygienist/billing/invoices"
-          className="inline-flex h-10 items-center rounded-[var(--radius-lg)] border border-border bg-transparent px-4 text-sm font-medium text-text-primary transition-colors hover:bg-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-blue)]"
+          className="inline-flex h-10 items-center justify-center self-start rounded-[var(--radius-lg)] border border-border bg-transparent px-4 text-sm font-medium text-text-primary transition-colors hover:bg-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-blue)]"
         >
-          View Invoices
+          View invoices
         </Link>
       </div>
 
       <StatStrip
         items={[
-          { label: "Total Revenue", value: formatCentsAsCurrency(summary.totalRevenue.value), icon: DollarSign },
+          { label: "Total billed", value: formatCentsAsCurrency(summary.totalRevenue.value), icon: DollarSign },
           { label: "Outstanding", value: formatCentsAsCurrency(summary.outstanding.value), icon: Clock, tone: summary.outstanding.value > 0 ? "warning" : "default" },
-          { label: "Collected", value: formatCentsAsCurrency(summary.collected.value), icon: CheckCircle2, tone: "success" },
+          { label: "Collected this month", value: formatCentsAsCurrency(summary.collectedThisMonth.value), icon: CheckCircle2, tone: "success" },
           { label: "Overdue", value: formatCentsAsCurrency(summary.overdue.value), icon: AlertTriangle, tone: summary.overdue.value > 0 ? "error" : "default" },
         ]}
       />

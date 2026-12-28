@@ -1,6 +1,6 @@
 "use client";
 
-import { GripVertical, Loader2 } from "lucide-react";
+import { GripVertical } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/Badge";
@@ -11,25 +11,19 @@ import { writeDragPayload } from "@/components/dentist/schedule-dnd";
 
 export interface ScheduleWaitlistSidebarProps {
   entries: WaitlistEntryWithPatient[];
-  /** Id of the entry currently being booked, if any — disables other actions while a booking is in flight. */
-  bookingId?: string | null;
-  /** Books this entry into the next open slot. Same action the drag-and-drop drop target performs. */
+  /** A booking is being saved. */
+  busy?: boolean;
+  /** Opens the booking window for this patient. */
   onBook?: (entry: WaitlistEntryWithPatient) => void;
 }
 
 const STAGGER = ["stagger-0", "stagger-1", "stagger-2", "stagger-3", "stagger-4", "stagger-5", "stagger-6", "stagger-7"];
 
 /**
- * "Open time / ASAP" waitlist. Entries are HTML5-draggable so they can be
- * dropped onto an open slot in the day view; this component is shared as-is
- * by the Hygienist schedule (whiteboard note: "Hygienist is the same
- * structure") via `ScheduleBoard`. Drag-and-drop is a progressive
- * enhancement on top of the "Book next opening" button below — native HTML5
- * drag-and-drop has no touch-device or keyboard equivalent, so the button is
- * the one interaction every user (mouse, touch, keyboard, screen reader) can
- * actually use to perform this same booking.
+ * Patients waiting for a time. An entry can be dragged onto an open hour, or
+ * booked with its button, which also works by touch and from a keyboard.
  */
-export function ScheduleWaitlistSidebar({ entries, bookingId, onBook }: ScheduleWaitlistSidebarProps) {
+export function ScheduleWaitlistSidebar({ entries, busy = false, onBook }: ScheduleWaitlistSidebarProps) {
   return (
     <div>
       <div className="mb-3 flex items-center justify-between gap-2">
@@ -46,7 +40,6 @@ export function ScheduleWaitlistSidebar({ entries, bookingId, onBook }: Schedule
         <ul className="flex flex-col gap-2">
           {entries.map((entry, i) => {
             const name = patientFullName(entry.patient);
-            const isBooking = bookingId === entry.id;
             // `onBook` is only supplied to someone who may book (`schedule.manage`),
             // and a drag with nothing to accept it is a grab cursor that goes nowhere.
             const canDrag = Boolean(onBook);
@@ -74,8 +67,8 @@ export function ScheduleWaitlistSidebar({ entries, bookingId, onBook }: Schedule
                   )}
                   <Avatar name={name} src={entry.patient.photoUrl} size="sm" />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium text-text-primary">{name}</p>
-                    <p className="truncate text-xs text-text-secondary">{entry.requestedProcedure}</p>
+                    <p className="text-sm font-medium text-text-primary [overflow-wrap:anywhere]">{name}</p>
+                    <p className="text-xs text-text-secondary">{entry.requestedProcedure}</p>
                   </div>
                 </div>
                 <div className="mt-2 flex flex-col gap-2">
@@ -84,14 +77,12 @@ export function ScheduleWaitlistSidebar({ entries, bookingId, onBook }: Schedule
                     <Button
                       size="sm"
                       variant="outline"
-                      disabled={!!bookingId}
+                      disabled={busy}
                       onClick={() => onBook(entry)}
-                      className="w-full justify-center transition-all duration-200 ease-out hover:shadow-card active:scale-[0.98] motion-reduce:active:scale-100"
+                      aria-label={`Book ${name}`}
+                      className="w-full justify-center"
                     >
-                      {isBooking && (
-                        <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                      )}
-                      {isBooking ? "Booking…" : "Book next opening"}
+                      Book
                     </Button>
                   )}
                 </div>

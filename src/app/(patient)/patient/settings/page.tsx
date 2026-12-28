@@ -1,8 +1,11 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { ProfileSettingsCard } from "@/components/shell/ProfileSettingsCard";
-import { NotificationPreferencesCard } from "@/components/shell/NotificationPreferencesCard";
+import { ProfileSettingsCard } from "@/components/settings/ProfileSettingsCard";
+import { HelpCard } from "@/components/patient/HelpCard";
+import { NotificationPreferencesCard } from "@/components/settings/NotificationPreferencesCard";
+import { PasswordCard } from "@/components/settings/PasswordCard";
 import { requirePageRole } from "@/lib/auth/require-portal";
+import { getPracticeDetails } from "@/lib/data/organization";
 import { getPatientForUser } from "@/lib/data/patients";
 import { patientFullName } from "@/lib/patient-format";
 import { getNotificationPreferences } from "@/lib/data/account";
@@ -21,22 +24,21 @@ const notificationOptions = [
 
 export default async function PatientSettingsPage() {
   const session = await requirePageRole(["PATIENT"]);
-  const notificationPreferences = await getNotificationPreferences(session.user.id);
-  const currentPatient = await getPatientForUser(session.user.id);
+  const [notificationPreferences, currentPatient, practice] = await Promise.all([
+    getNotificationPreferences(session.user.id),
+    getPatientForUser(session.user.id),
+    getPracticeDetails(session.user.organizationId),
+  ]);
   if (!currentPatient) notFound();
 
   const name = patientFullName(currentPatient);
-  // UTC-pinned: `dateOfBirth` is a calendar column stored at UTC midnight,
-  // and formatting it in the server's own zone rendered "April 11" for a
-  // 12 April birthday on any host west of UTC — including the clinic's own
-  // America/New_York.
   const dob = formatCalendarDateLong(currentPatient.dateOfBirth);
 
   return (
     <div className="flex flex-col gap-6">
       <div className="animate-rise-in stagger-0">
         <h1 className="text-2xl font-semibold text-text-primary">Settings</h1>
-        <p className="text-sm text-text-secondary">Manage your profile and how we reach you.</p>
+        <p className="text-sm text-text-secondary">Your profile, password and how we reach you.</p>
       </div>
 
       <ProfileSettingsCard
@@ -45,15 +47,23 @@ export default async function PatientSettingsPage() {
         phone={currentPatient.phone ?? ""}
         roleLabel="Patient"
         photoUrl={currentPatient.photoUrl}
-        emailHint="Contact the practice to change your login email."
+        nameLocked
+        emailHint="Contact the practice to change your name or email."
         extraReadOnlyField={{ label: "Date of birth", value: dob }}
       />
+
+      <PasswordCard />
 
       <NotificationPreferencesCard
         preferences={notificationPreferences}
         items={notificationOptions}
-        description="Choose what you'd like us to notify you about."
+        description="Choose what we email you about."
         size="comfortable"
+      />
+
+      <HelpCard
+        text="Need to change something you can't edit here? Just ask us."
+        contact={{ canMessage: currentPatient.canMessageCareTeam, phone: practice?.phone ?? null }}
       />
     </div>
   );

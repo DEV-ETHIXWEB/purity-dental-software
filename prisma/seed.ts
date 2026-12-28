@@ -2,27 +2,22 @@ import "dotenv/config";
 import { PrismaClient } from "../src/generated/prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import bcrypt from "bcryptjs";
+import { assertLocalDatabase } from "./local-only";
 import {
   DEFAULT_CLINIC_TIMEZONE,
   clinicParts,
   instantFromClinicWallClock,
 } from "../src/lib/datetime";
 
+assertLocalDatabase();
+
 /**
- * Dev-only seed script: one Organization, one User per role, and the full
- * demo dataset (patients, appointments, treatment plans, perio charts,
- * invoices, and messaging threads) that the UI previously read from the
- * hardcoded `src/lib/sample-data.ts`. Values here are ported 1:1 from that
- * file so seeded content matches what the app already showed — only the
- * source moved from in-memory fixtures to real Postgres rows. Every model
- * upsert is keyed by an explicit id so this script stays idempotent and can
- * be re-run against the same dev database safely.
+ * Sample data for development: one practice, one login per role, and enough
+ * patients, visits and invoices to see every screen working. Every row has a
+ * fixed id, so it can be run again without making copies.
  *
- * DEV-ONLY PASSWORD — see `.env.example` for the same note. This is not a
- * real secret; it exists only so local development / manual QA has a known
- * credential to sign in with. Every seeded staff/patient account shares it.
- * Never reuse this password scheme in a real deployment, and never seed this
- * data against a production database.
+ * All the logins share this password, which is why `assertLocalDatabase`
+ * refuses to run it on a hosted database.
  */
 const DEV_SEED_PASSWORD = "Purity-Dev-2026!";
 
@@ -274,7 +269,7 @@ const TREATMENT_PLAN_ITEMS = [
   { id: "tpi_2", patientId: "pat_sarah_johnson", tooth: "#3", quadrant: "Upper Right", procedure: "Crown", status: "ACTIVE" as const, recallInterval: "3 months" },
   { id: "tpi_3", patientId: "pat_sarah_johnson", tooth: "#19", quadrant: "Lower Left", procedure: "Root Canal", status: "COMPLETED" as const, recallInterval: "12 months" },
   { id: "tpi_4", patientId: "pat_james_carter", tooth: "#8", quadrant: "Upper Anterior", procedure: "Veneer", status: "PLANNED" as const, recallInterval: "6 months" },
-  { id: "tpi_5", patientId: "pat_ethan_walker", tooth: "#30", quadrant: "Lower Right", procedure: "Extraction", status: "DECLINED" as const, recallInterval: "N/A" },
+  { id: "tpi_5", patientId: "pat_ethan_walker", tooth: "#30", quadrant: "Lower Right", procedure: "Extraction", status: "DECLINED" as const, recallInterval: null },
 ];
 
 // ---------------------------------------------------------------------------
@@ -341,42 +336,35 @@ const INVOICES = [
   },
 ];
 
-/**
- * Placeholder billing-adjustment heuristics (not real insurance-plan
- * adjudication) — see the matching comment on Invoice.insuranceAdjustmentCents
- * in prisma/schema.prisma. Applied identically here and in
- * createInvoiceFromTreatment (src/lib/data/billing.ts) so seeded invoices and
- * ones created live through the app compute totals the same way.
- */
-const INSURANCE_ADJUSTMENT_RATE = 0.15;
-const TAX_RATE = 0.08;
+/** Sample invoices for insured patients have 15% covered. Real ones are typed in by staff. */
+const SAMPLE_INSURANCE_SHARE = 0.15;
 
-function computeInvoiceTotals(subtotalCents: number, hasInsurance: boolean) {
-  const insuranceAdjustmentCents = hasInsurance ? Math.round(subtotalCents * INSURANCE_ADJUSTMENT_RATE) : 0;
-  const taxCents = Math.round((subtotalCents - insuranceAdjustmentCents) * TAX_RATE);
-  const totalCents = subtotalCents - insuranceAdjustmentCents + taxCents;
-  return { insuranceAdjustmentCents, taxCents, totalCents };
+function invoiceAmounts(inv: (typeof INVOICES)[number]) {
+  const subtotalCents = inv.lineItems.reduce((sum, li) => sum + li.quantity * li.unitPriceCents, 0);
+  const isInsured = Boolean(PATIENTS.find((p) => p.id === inv.patientId)?.insuranceProvider);
+  const insuranceAdjustmentCents = isInsured ? Math.round(subtotalCents * SAMPLE_INSURANCE_SHARE) : 0;
+  return { insuranceAdjustmentCents, taxCents: 0, totalCents: subtotalCents - insuranceAdjustmentCents };
 }
 
-/**
- * A patient's `balanceCents` must be derived from their own invoices, not
- * hand-maintained separately — the two are ported from the same
- * `sample-data.ts` fixture, and a previous version of this script carried
- * both as independent hardcoded numbers, which had already drifted out of
- * sync for 5 of the 8 seeded patients (e.g. Sarah Johnson's only invoice is
- * PAID, but her old hardcoded balance was still $120). Summing the
- * PENDING/OVERDUE invoice totals per patient — the same definition of
- * "outstanding" used by `billingSummary()` in `src/lib/data/billing.ts` — is
- * the single source of truth this is kept consistent with going forward.
- */
+/** What a patient owes is always the sum of their unpaid invoices, never typed in by hand. */
 const OUTSTANDING_CENTS_BY_PATIENT = new Map<string, number>();
 for (const inv of INVOICES) {
   if (inv.status !== "PENDING" && inv.status !== "OVERDUE") continue;
-  const subtotalCents = inv.lineItems.reduce((sum, li) => sum + li.quantity * li.unitPriceCents, 0);
-  const hasInsurance = !!PATIENTS.find((p) => p.id === inv.patientId)?.insuranceProvider;
-  const { totalCents } = computeInvoiceTotals(subtotalCents, hasInsurance);
-  OUTSTANDING_CENTS_BY_PATIENT.set(inv.patientId, (OUTSTANDING_CENTS_BY_PATIENT.get(inv.patientId) ?? 0) + totalCents);
+  const owed = OUTSTANDING_CENTS_BY_PATIENT.get(inv.patientId) ?? 0;
+  OUTSTANDING_CENTS_BY_PATIENT.set(inv.patientId, owed + invoiceAmounts(inv).totalCents);
 }
+
+/** The middle of the day, so it is the same date in every US time zone. */
+const noon = (day: string) => new Date(`${day}T17:00:00Z`);
+
+const FEES = [
+  { name: "Comprehensive Exam", procedureCode: "D0150", priceCents: 12000 },
+  { name: "Bitewing X-Rays", procedureCode: "D0274", priceCents: 6500 },
+  { name: "Routine Cleaning", procedureCode: "D1110", priceCents: 9500 },
+  { name: "Composite Filling", procedureCode: "D2392", priceCents: 18000 },
+  { name: "Porcelain Crown", procedureCode: "D2740", priceCents: 95000 },
+  { name: "Teeth Whitening", procedureCode: "D9972", priceCents: 35000 },
+];
 
 // ---------------------------------------------------------------------------
 // Waitlist — ported from sample-data.ts `scheduleWaitlist`
@@ -446,14 +434,34 @@ async function main() {
   const organization = await prisma.organization.upsert({
     where: { id: ORG_ID },
     update: {},
-    create: { id: ORG_ID, name: "Purity Dental Clinic", timezone: "America/New_York" },
+    create: {
+      id: ORG_ID,
+      name: "Purity Dental Clinic",
+      timezone: "America/New_York",
+      phone: "(212) 555-0142",
+      email: "hello@purity.dev",
+      addressLine: "12 Sample Street, New York, NY 10001",
+    },
   });
+
+  if ((await prisma.feeItem.count({ where: { organizationId: organization.id } })) === 0) {
+    await prisma.feeItem.createMany({ data: FEES.map((fee) => ({ ...fee, organizationId: organization.id })) });
+  }
 
   for (const u of USERS) {
     await prisma.user.upsert({
       where: { id: u.id },
       update: { avatarUrl: u.avatarUrl },
-      create: { id: u.id, organizationId: organization.id, role: u.role, email: u.email, name: u.name, passwordHash, avatarUrl: u.avatarUrl },
+      create: {
+        id: u.id,
+        organizationId: organization.id,
+        role: u.role,
+        email: u.email,
+        name: u.name,
+        passwordHash,
+        passwordSetAt: new Date(),
+        avatarUrl: u.avatarUrl,
+      },
     });
   }
 
@@ -493,11 +501,6 @@ async function main() {
   }
 
   for (const a of APPOINTMENTS) {
-    // `update` deliberately only backfills `completedOnTime` (a column that
-    // didn't exist until this feature — no live user action could have set
-    // it to something this should preserve) — never `status`/times/etc,
-    // which a live QA session may have legitimately changed since the last
-    // seed run.
     await prisma.appointment.upsert({
       where: { id: a.id },
       // Times and status are refreshed on re-run, not just created. The
@@ -561,32 +564,20 @@ async function main() {
   }
 
   for (const inv of INVOICES) {
-    const subtotalCents = inv.lineItems.reduce((sum, li) => sum + li.quantity * li.unitPriceCents, 0);
-    const hasInsurance = !!PATIENTS.find((p) => p.id === inv.patientId)?.insuranceProvider;
-    const { insuranceAdjustmentCents, taxCents, totalCents } = computeInvoiceTotals(subtotalCents, hasInsurance);
-    // Same reasoning as the appointment upsert above: `update` only
-    // backfills columns that didn't exist before this feature (provider,
-    // tax/insurance breakdown, payment method) — never `status`, which a
-    // live QA session (e.g. clicking "Mark as Paid") may have legitimately
-    // changed since the last seed run.
+    const { insuranceAdjustmentCents, taxCents, totalCents } = invoiceAmounts(inv);
     await prisma.invoice.upsert({
       where: { id: inv.id },
-      update: {
-        providerId: "providerId" in inv ? inv.providerId : null,
-        insuranceAdjustmentCents,
-        taxCents,
-        totalCents,
-        paymentMethod: "paymentMethod" in inv ? inv.paymentMethod : null,
-        paymentMethodLast4: "paymentMethodLast4" in inv ? inv.paymentMethodLast4 : null,
-      },
+      // Left alone once made: it may have been paid or voided since.
+      update: {},
       create: {
         id: inv.id,
         organizationId: organization.id,
         patientId: inv.patientId,
         providerId: "providerId" in inv ? inv.providerId : null,
         status: inv.status,
-        issuedAt: new Date(inv.issuedAt),
-        dueAt: new Date(inv.dueAt),
+        issuedAt: noon(inv.issuedAt),
+        dueAt: noon(inv.dueAt),
+        paidAt: inv.status === "PAID" ? noon(inv.dueAt) : null,
         insuranceAdjustmentCents,
         taxCents,
         totalCents,

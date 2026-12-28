@@ -1,98 +1,74 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2 } from "lucide-react";
-import { Modal } from "@/components/ui/Modal";
-import { Button } from "@/components/ui/Button";
-import type { Appointment, User } from "@/generated/prisma/client";
-import { formatFriendlyDate, formatTime } from "./formatters";
-import { cancelPatientAppointment } from "@/lib/actions/patient-appointments";
 import { useClinicTimeZone } from "@/components/shell/ClinicTimeZone";
+import { Button } from "@/components/ui/Button";
+import { Modal } from "@/components/ui/Modal";
+import { cancelPatientAppointment } from "@/lib/actions/patient-appointments";
+import type { PatientVisit } from "@/lib/data/appointments";
+import { formatFriendlyDate, formatTime } from "./formatters";
 
-interface CancelAppointmentModalProps {
-  appointment: (Appointment & { provider: Pick<User, "name"> }) | null;
-  /**
-   * Whether this visit is one whose time has passed while still open — the
-   * "Missed visits" group. Passed in rather than derived from `Date.now()`
-   * here: that is an impure read during render, and it could disagree with
-   * the grouping the list has already shown the patient.
-   */
-  isMissed?: boolean;
+export interface CancelAppointmentModalProps {
+  visit: PatientVisit | null;
   onClose: () => void;
-  onConfirm: (appointmentId: string) => void;
+  onCancelled: () => void;
 }
 
-/** Confirmation dialog before cancelling an upcoming appointment; persists via the real cancelPatientAppointment action. */
-export function CancelAppointmentModal({
-  appointment,
-  isMissed = false,
-  onClose,
-  onConfirm,
-}: CancelAppointmentModalProps) {
+/** Asks before cancelling an upcoming visit. */
+export function CancelAppointmentModal({ visit, onClose, onCancelled }: CancelAppointmentModalProps) {
   const timeZone = useClinicTimeZone();
-  const [cancelling, setCancelling] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function handleConfirm() {
-    if (!appointment) return;
-    setCancelling(true);
+  function close() {
+    if (saving) return;
     setError(null);
-    const result = await cancelPatientAppointment(appointment.id);
-    setCancelling(false);
-    if (result.ok) {
-      onConfirm(appointment.id);
-    } else {
-      setError(result.error ?? "Something went wrong.");
+    onClose();
+  }
+
+  async function handleConfirm() {
+    if (!visit || saving) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const result = await cancelPatientAppointment(visit.id);
+      if (result.ok) return onCancelled();
+      setError(result.error ?? "Couldn't cancel this visit. Please try again.");
+    } catch {
+      setError("Couldn't cancel this visit. Please try again.");
+    } finally {
+      setSaving(false);
     }
   }
 
   return (
     <Modal
-      open={appointment !== null}
-      onClose={onClose}
-      title={isMissed ? "Clear this missed appointment?" : "Cancel this appointment?"}
+      open={visit !== null}
+      onClose={close}
+      title="Cancel this visit?"
       description={
-        appointment
-          ? `${appointment.procedureType} on ${formatFriendlyDate(appointment.startTime, timeZone)} at ${formatTime(appointment.startTime, timeZone)}`
+        visit
+          ? `${visit.procedureType} on ${formatFriendlyDate(visit.startTime, timeZone)} at ${formatTime(visit.startTime, timeZone)}`
           : undefined
       }
+      className="max-w-md"
       footer={
         <>
-          <Button variant="ghost" onClick={onClose} className="min-h-11">
-            Keep appointment
+          <Button variant="ghost" onClick={close} disabled={saving} className="min-h-11">
+            Keep visit
           </Button>
-          <Button variant="danger" onClick={handleConfirm} disabled={cancelling} className="min-h-11">
-            {cancelling ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                Cancelling…
-              </>
-            ) : (
-              "Yes, cancel it"
-            )}
+          <Button variant="danger" onClick={handleConfirm} disabled={saving} className="min-h-11">
+            {saving ? "Cancelling…" : "Cancel visit"}
           </Button>
         </>
       }
     >
-      <div className="flex flex-col gap-2">
-        {/*
-          * The copy follows the list the appointment is actually in. A visit
-          * whose time has passed but was never resolved sits under "Missed
-          * visits", not "Your upcoming visits", and telling someone it will
-          * be removed from a list it was never in reads like the dialog is
-          * about a different booking.
-          */}
-        <p className="text-sm text-text-secondary">
-          {isMissed
-            ? "This will clear it from your missed visits. If you still need this appointment, you can book a new time."
-            : "This will remove it from your upcoming visits. If you change your mind, you can always book a new time."}
+      <p className="text-sm text-text-secondary">Your time will be offered to someone else. You can always book again.</p>
+      {error && (
+        <p role="alert" className="mt-2 text-sm text-error-text">
+          {error}
         </p>
-        {error && (
-          <p role="alert" className="text-sm text-error">
-            {error}
-          </p>
-        )}
-      </div>
+      )}
     </Modal>
   );
 }

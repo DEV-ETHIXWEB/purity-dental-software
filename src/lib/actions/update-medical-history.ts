@@ -5,6 +5,7 @@ import { requirePermission } from "@/lib/auth/authorize";
 import { writeAuditLog } from "@/lib/auth/audit-log";
 import { entriesError, parseEntries } from "@/lib/medical-history";
 import { prisma } from "@/lib/prisma";
+import { reportFailure } from "@/lib/report-failure";
 
 export interface UpdateMedicalHistoryResult {
   ok: boolean;
@@ -96,7 +97,8 @@ export async function updateMedicalHistory(params: {
     // The alerts show on profiles, schedules and dashboards in every portal.
     revalidatePath("/", "layout");
     return { ok: true };
-  } catch {
+  } catch (error) {
+    reportFailure("updateMedicalHistory", error);
     return { ok: false, error: "Couldn't save the medical history. Please try again." };
   }
 }

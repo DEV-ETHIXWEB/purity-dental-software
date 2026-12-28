@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/auth/authorize";
 import { writeAuditLog } from "@/lib/auth/audit-log";
 import type { PatientStatus } from "@/generated/prisma/client";
+import { reportFailure } from "@/lib/report-failure";
 
 export interface SetPatientStatusResult {
   ok: boolean;
@@ -73,7 +74,8 @@ export async function setPatientStatus(params: {
     }
 
     return { ok: true };
-  } catch {
+  } catch (error) {
+    reportFailure("setPatientStatus", error);
     return { ok: false, error: "Couldn't update this patient. Please try again." };
   }
 }

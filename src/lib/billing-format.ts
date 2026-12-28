@@ -11,7 +11,10 @@ export function formatCentsAsCurrency(cents: number): string {
   return (cents / 100).toLocaleString("en-US", { style: "currency", currency: "USD" });
 }
 
+/** Invoice numbers start after this, so the first one isn't INV-1. */
+export const FIRST_INVOICE_NUMBER = 1000;
+
 /** Human-readable invoice number, e.g. "INV-1001" — derived from the DB sequence, never stored redundantly. */
 export function invoiceNumber(invoice: Pick<Invoice, "invoiceSeq">): string {
-  return `INV-${1000 + invoice.invoiceSeq}`;
+  return `INV-${FIRST_INVOICE_NUMBER + invoice.invoiceSeq}`;
 }

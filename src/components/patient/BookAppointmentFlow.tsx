@@ -1,126 +1,102 @@
 "use client";
 
-import { useId, useMemo, useState } from "react";
-import { CalendarCheck, ChevronLeft, Loader2 } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/Card";
-import { Button } from "@/components/ui/Button";
-import { CheckmarkIcon } from "@/components/ui/icons/purity-raster-icons";
-import { cn } from "@/lib/cn";
-import { formatFriendlyDate, formatTime } from "./formatters";
-import { bookPatientAppointment } from "@/lib/actions/patient-appointments";
+import { useId, useState } from "react";
+import { ChevronLeft } from "lucide-react";
 import { useClinicTimeZone } from "@/components/shell/ClinicTimeZone";
-import { clinicParts, instantFromClinicWallClock } from "@/lib/datetime";
-
-const BOOKING_REASONS = ["Routine Cleaning", "Consultation", "Follow-up", "Tooth Pain / Urgent"] as const;
-
-interface OpenSlot {
-  id: string;
-  startTime: Date;
-  endTime: Date;
-}
-
-/**
- * Synthetic near-future weekday slots (9am-4pm) over the next two weeks —
- * there's no real provider-availability engine yet.
- *
- * Built in clinic time, not the browser's. This used `setHours(9)`, which
- * sets 9 AM wherever the patient happens to be sitting: a patient in IST was
- * offered "9:00 AM" that the practice would have seen as 11:30 PM the night
- * before, and booking it created exactly that appointment. Weekday is
- * checked against the clinic's calendar day for the same reason.
- */
-function generateOpenSlots(timeZone: string): OpenSlot[] {
-  const slots: OpenSlot[] = [];
-  const today = clinicParts(new Date(), timeZone);
-  let dayOffset = 1;
-
-  while (slots.length < 5 && dayOffset < 15) {
-    // Day arithmetic on a UTC midnight anchor so month and year roll over.
-    const day = new Date(Date.UTC(today.year, today.month - 1, today.day + dayOffset));
-    const dow = day.getUTCDay();
-    if (dow !== 0 && dow !== 6) {
-      const startTime = instantFromClinicWallClock(
-        day.getUTCFullYear(),
-        day.getUTCMonth() + 1,
-        day.getUTCDate(),
-        9 + (slots.length % 6),
-        0,
-        timeZone,
-      );
-      const endTime = new Date(startTime.getTime() + 30 * 60000);
-      slots.push({ id: `slot_${dayOffset}`, startTime, endTime });
-    }
-    dayOffset += 1;
-  }
-  return slots;
-}
-
-type Step = "select" | "confirm" | "success";
+import { Button } from "@/components/ui/Button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/Card";
+import { CheckmarkIcon } from "@/components/ui/icons/purity-raster-icons";
+import { bookPatientAppointment } from "@/lib/actions/patient-appointments";
+import { PATIENT_PROCEDURES, minutesForProcedure } from "@/lib/appointment-options";
+import { cn } from "@/lib/cn";
+import type { Provider } from "@/lib/provider";
+import { telHref } from "@/lib/validation/contact";
+import { formatFriendlyDate, formatTime } from "./formatters";
+import { OpeningPicker } from "./OpeningPicker";
 
 export interface BookAppointmentFlowProps {
-  providerId: string;
-  providerName: string;
-  onBooked?: () => void;
+  /** Everyone a patient can book with. */
+  providers: Pick<Provider, "id" | "name" | "role">[];
+  /** Whoever they saw last. */
+  defaultProviderId: string;
+  phone: string | null;
+  onBooked: () => void;
 }
 
-/**
- * Multi-step "request an appointment" flow: pick a reason and an open slot,
- * review before confirming, then a success state. Available slots are
- * synthetic (no real provider-availability engine exists yet), but
- * confirming creates a real Appointment via `bookPatientAppointment`.
- */
-export function BookAppointmentFlow({ providerId, providerName, onBooked }: BookAppointmentFlowProps) {
-  const timeZone = useClinicTimeZone();
-  const [step, setStep] = useState<Step>("select");
-  const [reason, setReason] = useState<string>(BOOKING_REASONS[0]);
-  const [selectedSlotId, setSelectedSlotId] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const reasonLabelId = useId();
+const EMERGENCY = "Emergency / Tooth Pain";
 
-  const openSlots = useMemo(() => generateOpenSlots(timeZone), [timeZone]);
-  const selectedSlot = openSlots.find((s) => s.id === selectedSlotId) ?? null;
+/** Books a visit: what for, who with, one of the times that are free, then a check before it's saved. */
+export function BookAppointmentFlow({ providers, defaultProviderId, phone, onBooked }: BookAppointmentFlowProps) {
+  const timeZone = useClinicTimeZone();
+  const ids = useId();
+  const [step, setStep] = useState<"choose" | "review" | "booked">("choose");
+  const [procedureType, setProcedureType] = useState<string>(PATIENT_PROCEDURES[0]);
+  const [providerId, setProviderId] = useState(defaultProviderId);
+  const [time, setTime] = useState<Date | null>(null);
+  /** Goes up when a time turns out to be taken, so the list is fetched afresh. */
+  const [round, setRound] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const provider = providers.find((p) => p.id === providerId) ?? providers[0];
+  const tel = telHref(phone);
+
+  function choose(change: () => void) {
+    change();
+    setTime(null);
+    setError(null);
+  }
 
   async function handleConfirm() {
-    if (!selectedSlot) return;
-    setSubmitting(true);
+    if (!time || saving) return;
+    setSaving(true);
     setError(null);
-    const result = await bookPatientAppointment({
-      providerId,
-      procedureType: reason,
-      startTime: selectedSlot.startTime.toISOString(),
-      endTime: selectedSlot.endTime.toISOString(),
-    });
-    setSubmitting(false);
-    if (result.ok) {
-      setStep("success");
-      onBooked?.();
-    } else {
-      setError(result.error ?? "Something went wrong.");
+    try {
+      const result = await bookPatientAppointment({
+        providerId: provider.id,
+        procedureType,
+        startTime: time.toISOString(),
+      });
+      if (result.ok) {
+        setStep("booked");
+        onBooked();
+        return;
+      }
+      setError(result.error ?? "Couldn't book this visit. Please try again.");
+      setTime(null);
+      setRound((n) => n + 1);
+      setStep("choose");
+    } catch {
+      setError("Couldn't book this visit. Please try again.");
+    } finally {
+      setSaving(false);
     }
   }
 
-  function handleStartOver() {
-    setStep("select");
-    setSelectedSlotId(null);
-    setReason(BOOKING_REASONS[0]);
-  }
-
-  if (step === "success" && selectedSlot) {
+  if (step === "booked" && time) {
     return (
       <Card>
         <CardContent className="flex flex-col items-center gap-3 py-10 text-center">
-          <div className="flex h-14 w-14 items-center justify-center rounded-full bg-success-bg text-success">
+          <div className="flex h-14 w-14 items-center justify-center rounded-full bg-success-bg">
             <CheckmarkIcon className="h-8 w-8" aria-hidden="true" />
           </div>
-          <div>
-            <p className="text-lg font-semibold text-text-primary">Appointment requested</p>
+          <div role="status">
+            <p className="text-lg font-semibold text-text-primary">You&apos;re booked</p>
             <p className="mt-1 text-sm text-text-secondary">
-              We&apos;ve got your {reason.toLowerCase()} request for {formatFriendlyDate(selectedSlot.startTime, timeZone)} at{" "}
-              {formatTime(selectedSlot.startTime, timeZone)}. You&apos;ll see it in your upcoming visits below.
+              {procedureType} with {provider.name} on {formatFriendlyDate(time, timeZone)} at{" "}
+              {formatTime(time, timeZone)}.
             </p>
           </div>
-          <Button variant="outline" size="sm" onClick={handleStartOver} className="mt-2">
+          <Button
+            variant="outline"
+            size="sm"
+            className="mt-2"
+            onClick={() => {
+              setTime(null);
+              setRound((n) => n + 1);
+              setStep("choose");
+            }}
+          >
             Book another visit
           </Button>
         </CardContent>
@@ -130,131 +106,128 @@ export function BookAppointmentFlow({ providerId, providerName, onBooked }: Book
 
   return (
     <Card>
-      <CardHeader>
-        <CardTitle>{step === "select" ? "Book a visit" : "Review your request"}</CardTitle>
+      <CardHeader className="flex-col items-start">
+        <CardTitle>{step === "choose" ? "Book a visit" : "Check the details"}</CardTitle>
         <CardDescription>
-          {step === "select"
-            ? "Pick a reason and a time that works for you."
-            : "Double check the details, then confirm."}
+          {step === "choose" ? "Pick a reason and a time that works for you." : "Then confirm to book it."}
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-5">
-        {step === "select" && (
+        {error && (
+          <p role="alert" className="text-sm text-error-text">
+            {error}
+          </p>
+        )}
+        {step === "choose" ? (
           <>
-            <fieldset className="flex flex-col gap-2">
-              <legend id={reasonLabelId} className="text-sm font-medium text-text-primary">
-                What&apos;s this visit for?
-              </legend>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="radiogroup" aria-labelledby={reasonLabelId}>
-                {BOOKING_REASONS.map((r) => (
+            <fieldset>
+              <legend className="mb-2 text-sm font-medium text-text-primary">What&apos;s it for?</legend>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {PATIENT_PROCEDURES.map((option) => (
                   <label
-                    key={r}
+                    key={option}
                     className={cn(
                       "flex min-h-11 cursor-pointer items-center gap-2 rounded-[var(--radius-lg)] border px-4 py-2.5 text-sm font-medium transition-colors",
-                      reason === r
+                      procedureType === option
                         ? "border-[var(--color-brand-blue)] bg-info-bg text-info-text"
                         : "border-border text-text-primary hover:bg-surface-muted",
                     )}
                   >
                     <input
                       type="radio"
-                      name="booking-reason"
-                      value={r}
-                      checked={reason === r}
-                      onChange={() => setReason(r)}
-                      // `accent-color`, not `text-`: a native radio ignores colour set through
-                      // `color`, which is why the dot was rendering in the browser/OS
-                      // default (purple on this machine) rather than on-brand.
-                      className="h-4 w-4 accent-[var(--color-brand-blue-text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-blue)]"
+                      name={`${ids}-procedure`}
+                      checked={procedureType === option}
+                      onChange={() => choose(() => setProcedureType(option))}
+                      className="h-4 w-4 accent-[var(--color-brand-blue-text)]"
                     />
-                    {r}
+                    {option}
                   </label>
                 ))}
               </div>
             </fieldset>
 
+            {procedureType === EMERGENCY && (
+              <p className="rounded-[var(--radius-lg)] bg-warning-bg px-4 py-3 text-sm text-warning-text">
+                {tel ? (
+                  <>
+                    If you&apos;re in pain now, call us on{" "}
+                    <a href={tel} className="font-semibold underline">
+                      {phone}
+                    </a>
+                    . We may be able to see you sooner.
+                  </>
+                ) : (
+                  "If you're in pain now, please contact the practice. We may be able to see you sooner."
+                )}{" "}
+                For severe swelling or trouble breathing, go to an emergency room.
+              </p>
+            )}
+
+            {providers.length > 1 && (
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor={`${ids}-provider`} className="text-sm font-medium text-text-primary">
+                  Who would you like to see?
+                </label>
+                <select
+                  id={`${ids}-provider`}
+                  value={provider.id}
+                  onChange={(e) => choose(() => setProviderId(e.target.value))}
+                  className="h-11 w-full rounded-[var(--radius-md)] border border-border bg-surface px-3 text-sm text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-blue)] sm:max-w-sm"
+                >
+                  {providers.map((option) => (
+                    <option key={option.id} value={option.id}>
+                      {option.name} ({option.role === "HYGIENIST" ? "Hygienist" : "Dentist"})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <div className="flex flex-col gap-2">
-              <p className="text-sm font-medium text-text-primary">Choose an open time</p>
-              <ul className="flex flex-col gap-2">
-                {openSlots.map((slot) => (
-                  <li key={slot.id}>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedSlotId(slot.id)}
-                      aria-pressed={selectedSlotId === slot.id}
-                      className={cn(
-                        "flex min-h-11 w-full items-center justify-between rounded-[var(--radius-lg)] border px-4 py-2.5 text-left text-sm transition-colors",
-                        "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-blue)]",
-                        selectedSlotId === slot.id
-                          ? "border-[var(--color-brand-blue)] bg-info-bg"
-                          : "border-border hover:bg-surface-muted",
-                      )}
-                    >
-                      <span className="font-medium text-text-primary">
-                        {formatFriendlyDate(slot.startTime, timeZone)}
-                      </span>
-                      <span className="text-text-secondary">{formatTime(slot.startTime, timeZone)} · {providerName}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
+              <p className="text-sm font-medium text-text-primary">Choose a time</p>
+              <OpeningPicker
+                key={`${provider.id} ${procedureType} ${round}`}
+                search={{ providerId: provider.id, procedureType }}
+                value={time}
+                onChange={setTime}
+              />
             </div>
 
-            <Button
-              onClick={() => setStep("confirm")}
-              disabled={!selectedSlotId}
-              className="min-h-11 self-start"
-            >
-              <CalendarCheck className="h-4 w-4" aria-hidden="true" />
+            <Button onClick={() => setStep("review")} disabled={!time} className="min-h-11 self-start">
               Continue
             </Button>
           </>
-        )}
-
-        {step === "confirm" && selectedSlot && (
-          <>
-            <dl className="flex flex-col gap-3 rounded-[var(--radius-lg)] border border-border bg-surface-muted p-4 text-sm">
-              <div className="flex justify-between gap-3">
-                <dt className="text-text-secondary">Reason</dt>
-                <dd className="font-medium text-text-primary">{reason}</dd>
+        ) : (
+          time && (
+            <>
+              <dl className="flex flex-col gap-3 rounded-[var(--radius-lg)] border border-border bg-surface-muted p-4 text-sm">
+                <Detail label="What for" value={procedureType} />
+                <Detail label="When" value={`${formatFriendlyDate(time, timeZone)}, ${formatTime(time, timeZone)}`} />
+                <Detail label="How long" value={`About ${minutesForProcedure(procedureType)} minutes`} />
+                <Detail label="With" value={provider.name} />
+              </dl>
+              <div className="flex flex-wrap items-center gap-3">
+                <Button variant="ghost" className="min-h-11" disabled={saving} onClick={() => setStep("choose")}>
+                  <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+                  Back
+                </Button>
+                <Button className="min-h-11" disabled={saving} onClick={handleConfirm}>
+                  {saving ? "Booking…" : "Book this visit"}
+                </Button>
               </div>
-              <div className="flex justify-between gap-3">
-                <dt className="text-text-secondary">Date</dt>
-                <dd className="font-medium text-text-primary">{formatFriendlyDate(selectedSlot.startTime, timeZone)}</dd>
-              </div>
-              <div className="flex justify-between gap-3">
-                <dt className="text-text-secondary">Time</dt>
-                <dd className="font-medium text-text-primary">{formatTime(selectedSlot.startTime, timeZone)}</dd>
-              </div>
-              <div className="flex justify-between gap-3">
-                <dt className="text-text-secondary">With</dt>
-                <dd className="font-medium text-text-primary">{providerName}</dd>
-              </div>
-            </dl>
-            {error && (
-              <p role="alert" className="text-sm text-error">
-                {error}
-              </p>
-            )}
-            <div className="flex flex-wrap items-center gap-3">
-              <Button variant="ghost" onClick={() => setStep("select")} className="min-h-11" disabled={submitting}>
-                <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-                Back
-              </Button>
-              <Button onClick={handleConfirm} disabled={submitting} className="min-h-11">
-                {submitting ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                    Confirming…
-                  </>
-                ) : (
-                  "Confirm appointment"
-                )}
-              </Button>
-            </div>
-          </>
+            </>
+          )
         )}
       </CardContent>
     </Card>
+  );
+}
+
+function Detail({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex justify-between gap-3">
+      <dt className="text-text-secondary">{label}</dt>
+      <dd className="text-right font-medium text-text-primary">{value}</dd>
+    </div>
   );
 }

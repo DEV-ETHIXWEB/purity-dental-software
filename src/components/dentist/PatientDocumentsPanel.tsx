@@ -12,6 +12,7 @@ import { uploadPatientDocument, deletePatientDocument } from "@/lib/actions/clin
 import type { DocumentSummary } from "@/lib/data/clinical-records";
 import type { DocumentKind } from "@/generated/prisma/client";
 import { formatClinicDate } from "@/lib/datetime";
+import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL, tooBigMessage } from "@/lib/upload-limits";
 import { useClinicTimeZone } from "@/components/shell/ClinicTimeZone";
 import { useCan } from "@/components/auth/Permissions";
 
@@ -83,7 +84,12 @@ export function PatientDocumentsPanel({ patientId, documents, canManage }: Patie
 
     const formData = new FormData(event.currentTarget);
     formData.set("patientId", patientId);
-    const result = await uploadPatientDocument(formData);
+    const file = formData.get("file");
+    // Checked here too: a request this big is refused before our own check can answer.
+    const result =
+      file instanceof File && file.size > MAX_UPLOAD_BYTES
+        ? { ok: false, error: tooBigMessage(file.size) }
+        : await uploadPatientDocument(formData).catch(() => ({ ok: false, error: undefined }));
     setBusy(false);
 
     if (result.ok) {
@@ -91,7 +97,7 @@ export function PatientDocumentsPanel({ patientId, documents, canManage }: Patie
       setFileName(null);
       router.refresh();
     } else {
-      setError(result.error ?? "Couldn't upload that document.");
+      setError(result.error ?? "Couldn't upload that document. Please try again.");
     }
   }
 
@@ -99,13 +105,13 @@ export function PatientDocumentsPanel({ patientId, documents, canManage }: Patie
     if (!toRemove || removing) return;
     setRemoving(true);
     setRemoveError(null);
-    const result = await deletePatientDocument(toRemove.id);
+    const result = await deletePatientDocument(toRemove.id).catch(() => ({ ok: false, error: undefined }));
     setRemoving(false);
     if (result.ok) {
       setConfirmOpen(false);
       router.refresh();
     } else {
-      setRemoveError(result.error ?? "Couldn't remove that document.");
+      setRemoveError(result.error ?? "Couldn't remove that document. Please try again.");
     }
   }
 
@@ -131,7 +137,7 @@ export function PatientDocumentsPanel({ patientId, documents, canManage }: Patie
             <Input
               label="Title"
               name="title"
-              placeholder="e.g. Bitewing X-ray — upper right"
+              placeholder="e.g. Bitewing X-ray, upper right"
               required
               className="transition-colors duration-200 ease-out hover:border-border-strong focus:border-[var(--color-brand-blue)]"
             />
@@ -174,7 +180,7 @@ export function PatientDocumentsPanel({ patientId, documents, canManage }: Patie
             {/* Full width on a phone: squeezed between the two buttons it
                 collapsed to a couple of characters. */}
             <span className="order-last min-w-0 basis-full truncate text-sm text-text-secondary sm:order-none sm:flex-1 sm:basis-auto">
-              {fileName ?? "PNG, JPEG, WebP or PDF · up to 5MB"}
+              {fileName ?? `PNG, JPEG, WebP or PDF, up to ${MAX_UPLOAD_LABEL}`}
             </span>
             <Button
               type="submit"
@@ -196,7 +202,7 @@ export function PatientDocumentsPanel({ patientId, documents, canManage }: Patie
           </div>
 
           {error && (
-            <p role="alert" className="animate-rise-in text-sm text-error">
+            <p role="alert" className="animate-rise-in text-sm text-error-text">
               {error}
             </p>
           )}

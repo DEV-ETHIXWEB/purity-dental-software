@@ -1,5 +1,8 @@
 import "dotenv/config";
 import { prisma } from "../src/lib/prisma";
+import { assertLocalDatabase } from "./local-only";
+
+assertLocalDatabase();
 
 /**
  * Dev-only helper: gives the seeded patient (Sarah Johnson) one outstanding

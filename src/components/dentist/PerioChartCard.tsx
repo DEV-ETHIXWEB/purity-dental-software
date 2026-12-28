@@ -4,9 +4,9 @@ import { formatClinicDate } from "@/lib/datetime";
 type Tone = "success" | "warning" | "error";
 
 const TEXT_TONE_CLASS: Record<Tone, string> = {
-  success: "text-success",
-  warning: "text-warning",
-  error: "text-error",
+  success: "text-success-text",
+  warning: "text-warning-text",
+  error: "text-error-text",
 };
 
 const STROKE_TONE_VAR: Record<Tone, string> = {
@@ -15,15 +15,9 @@ const STROKE_TONE_VAR: Record<Tone, string> = {
   error: "var(--color-error)",
 };
 
-/**
- * Perio chart summary. A per-tooth interactive 3D probing-depth model is a
- * real future feature (needs a full periodontal charting data model, not
- * just the aggregate `PerioChartEntry` this app has today) — rather than a
- * "3D model — placeholder" stub, this renders a real gauge visualization of
- * the same two headline metrics using the app's existing hand-built SVG
- * chart language (see CollectionRateRing).
- */
-export function PerioChartCard({ entry, timeZone }: { entry: PerioChartEntry | null; timeZone: string }) {
+/** The latest perio reading, and what it was the time before. `readings` is newest first. */
+export function PerioChartCard({ readings, timeZone }: { readings: PerioChartEntry[]; timeZone: string }) {
+  const [entry, previous] = readings;
   if (!entry) {
     return <p className="text-sm text-text-secondary">No perio chart on file yet.</p>;
   }
@@ -46,24 +40,31 @@ export function PerioChartCard({ entry, timeZone }: { entry: PerioChartEntry | n
         <p className="text-xs text-text-secondary">Average pocket depth (0–6mm scale)</p>
       </div>
 
-      <dl className="flex flex-col justify-center gap-6">
-        <div>
-          <dt className="text-sm text-text-secondary">Average Pocket Depth</dt>
-          <dd className={`text-3xl font-semibold ${TEXT_TONE_CLASS[depthTone]}`}>
-            {entry.avgPocketDepthMm.toFixed(1)} mm
-          </dd>
-        </div>
-        <div>
-          <dt className="text-sm text-text-secondary">Bleeding on Probing</dt>
-          <dd className={`text-3xl font-semibold ${TEXT_TONE_CLASS[bleedingTone]}`}>
-            {entry.bleedingPercent}%
-          </dd>
-        </div>
+      <div className="flex flex-col justify-center gap-6">
+        <dl className="flex flex-col gap-6">
+          <div>
+            <dt className="text-sm text-text-secondary">Average Pocket Depth</dt>
+            <dd className={`text-3xl font-semibold ${TEXT_TONE_CLASS[depthTone]}`}>
+              {entry.avgPocketDepthMm.toFixed(1)} mm
+            </dd>
+          </div>
+          <div>
+            <dt className="text-sm text-text-secondary">Bleeding on Probing</dt>
+            <dd className={`text-3xl font-semibold ${TEXT_TONE_CLASS[bleedingTone]}`}>
+              {entry.bleedingPercent}%
+            </dd>
+          </div>
+        </dl>
         <p className="text-xs text-text-secondary">
-          Last charted{" "}
-          {formatClinicDate(new Date(entry.chartedAt), timeZone)}
+          Charted {formatClinicDate(new Date(entry.chartedAt), timeZone)}
+          {previous && (
+            <span className="block">
+              Before that, {formatClinicDate(new Date(previous.chartedAt), timeZone)}:{" "}
+              {previous.avgPocketDepthMm.toFixed(1)} mm, {previous.bleedingPercent}%
+            </span>
+          )}
         </p>
-      </dl>
+      </div>
     </div>
   );
 }

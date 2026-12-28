@@ -46,7 +46,7 @@ const SLIDES: Slide[] = [
     width: 1259,
     height: 1021,
     headline: ["All your patient information", "in one secure place"],
-    alt: "A patient record and treatment plan orbiting a tooth behind a security shield.",
+    alt: "A patient record and treatment plan around a tooth, beside a shield and a note that every view is logged.",
   },
   {
     src: "/brand/login-slide-3.png",

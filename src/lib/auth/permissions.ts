@@ -48,8 +48,8 @@ export const PERMISSIONS = {
     group: "Patients",
   },
   "treatment.log": {
-    label: "Log treatment",
-    description: "Record completed treatment, which also raises its invoice.",
+    label: "Chart and log treatment",
+    description: "Treatment plans, perio readings, clinical notes, and completed treatment with its invoice.",
     group: "Patients",
   },
   "billing.view": {

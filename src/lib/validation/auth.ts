@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "@/lib/validation/zod";
 
 /** Login form — server-side boundary (client-side "required" attributes are UX only, never trusted). */
 export const loginSchema = z.object({
@@ -25,6 +25,10 @@ export type RequestPasswordResetInput = z.infer<
   typeof requestPasswordResetSchema
 >;
 
+/** What a new password needs, for the hint under the field. */
+export const PASSWORD_HINT =
+  "At least 10 characters, with an uppercase letter, a lowercase letter, and a number.";
+
 const passwordComplexity = z
   .string()
   .min(10, "Password must be at least 10 characters.")
@@ -46,3 +50,20 @@ export const resetPasswordSchema = z
     path: ["confirmPassword"],
   });
 export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
+
+/** Change your own password while signed in. */
+export const changePasswordSchema = z
+  .object({
+    currentPassword: z.string().min(1, "Enter your current password."),
+    password: passwordComplexity,
+    confirmPassword: z.string().min(1, "Please confirm your new password."),
+  })
+  .refine((data) => data.password === data.confirmPassword, {
+    message: "Passwords don't match.",
+    path: ["confirmPassword"],
+  })
+  .refine((data) => data.password !== data.currentPassword, {
+    message: "Choose a password you aren't using now.",
+    path: ["password"],
+  });
+export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;

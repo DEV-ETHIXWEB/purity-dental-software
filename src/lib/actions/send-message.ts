@@ -1,8 +1,12 @@
 "use server";
 
+import { after } from "next/server";
 import { requireSession } from "@/lib/auth/authorize";
+import { hasPermission } from "@/lib/auth/permissions";
+import { notifyPatientMessage } from "@/lib/notify";
 import { getPatientById } from "@/lib/data/patients";
 import { sendMessage } from "@/lib/data/messaging";
+import { reportFailure } from "@/lib/report-failure";
 
 export interface SendMessageResult {
   ok: boolean;
@@ -14,11 +18,13 @@ export interface SendMessageResult {
  * Hygienist "Communication tab" (staff → patient) and the Patient portal's
  * Messages page (patient → staff). Which `sender` value is allowed depends
  * on who's signed in: a PATIENT-role user may only send as PATIENT on their
- * own conversation; any staff role may only send as PROVIDER.
+ * own conversation; staff may only send as PROVIDER, and need
+ * `messaging.reply` to do it.
  */
 export async function sendPatientMessage(patientId: string, body: string): Promise<SendMessageResult> {
   const trimmed = body.trim();
   if (!trimmed) return { ok: false, error: "Message can't be empty." };
+  if (trimmed.length > 4000) return { ok: false, error: "Please keep messages under 4,000 characters." };
 
   try {
     const session = await requireSession();
@@ -50,6 +56,9 @@ export async function sendPatientMessage(patientId: string, body: string): Promi
         body: trimmed,
       });
     } else {
+      if (!hasPermission(session.user, "messaging.reply")) {
+        return { ok: false, error: "You don't have permission to message patients." };
+      }
       await sendMessage({
         organizationId: session.user.organizationId,
         patientId,
@@ -57,10 +66,12 @@ export async function sendPatientMessage(patientId: string, body: string): Promi
         senderUserId: session.user.id,
         body: trimmed,
       });
+      after(() => notifyPatientMessage(patientId));
     }
 
     return { ok: true };
-  } catch {
+  } catch (error) {
+    reportFailure("sendPatientMessage", error);
     return { ok: false, error: "Couldn't send this message. Please try again." };
   }
 }

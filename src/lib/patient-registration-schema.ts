@@ -1,5 +1,6 @@
-import { z } from "zod";
+import { z } from "@/lib/validation/zod";
 import { entriesError, parseEntries } from "@/lib/medical-history";
+import { isEmail, isPhone } from "@/lib/validation/contact";
 
 /** A one-per-line text box, parsed into a list. */
 const medicalList = z
@@ -31,7 +32,7 @@ export const patientRegistrationSchema = z.object({
   dateOfBirth: z
     .string()
     .min(1, "Date of birth is required.")
-    .refine((val) => !Number.isNaN(new Date(val).getTime()), {
+    .refine((val) => /^\d{4}-\d{2}-\d{2}$/.test(val) && !Number.isNaN(new Date(val).getTime()), {
       message: "Enter a valid date.",
     })
     .refine(
@@ -57,18 +58,14 @@ export const patientRegistrationSchema = z.object({
     .string()
     .trim()
     .min(1, "Phone number is required.")
-    .regex(
-      /^[+]?[\d\s().-]{7,20}$/,
-      "Enter a valid phone number (digits, spaces, and ()+- only).",
-    )
-    .refine((val) => val.replace(/\D/g, "").length >= 7, {
-      message: "Phone number is too short.",
-    }),
+    .refine(isPhone, "Enter a valid phone number."),
+  // Not everyone has one. It's asked for again if they want to use the portal.
   email: z
     .string()
     .trim()
-    .min(1, "Email is required.")
-    .email("Enter a valid email address."),
+    .toLowerCase()
+    .refine((val) => val === "" || isEmail(val), "Enter a valid email address.")
+    .transform((val) => val || null),
   /*
    * Optional, both of them. These were required, which made a self-pay
    * patient impossible to register at all — and the schema has always had
@@ -103,7 +100,21 @@ export const patientRegistrationSchema = z.object({
 export type PatientRegistrationInput = z.infer<typeof patientRegistrationSchema>;
 
 /** What the form holds while it's being filled in: every field present, text still text. */
-export type PatientRegistrationFormValues = Required<z.input<typeof patientRegistrationSchema>>;
+export type PatientRegistrationFormValues = Omit<
+  Required<z.input<typeof patientRegistrationSchema>>,
+  "sex"
+> & {
+  /** Blank until someone picks, so nobody is recorded with a sex the form chose for them. */
+  sex: PatientRegistrationInput["sex"] | "";
+};
+
+/** The parts of the record that say who someone is, checked the same way when they're corrected. */
+export const patientIdentitySchema = patientRegistrationSchema.pick({
+  firstName: true,
+  lastName: true,
+  dateOfBirth: true,
+  sex: true,
+});
 
 /** Flattened field-level error messages, keyed by field name. */
 export type PatientRegistrationErrors = Partial<

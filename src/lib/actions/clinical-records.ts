@@ -6,7 +6,10 @@ import { prisma } from "@/lib/prisma";
 import { getPatientById, getPatientForUser } from "@/lib/data/patients";
 import { writeAuditLog } from "@/lib/auth/audit-log";
 import { allergyConflicts } from "@/lib/drug-allergy";
+import { MAX_UPLOAD_BYTES, tooBigMessage } from "@/lib/upload-limits";
 import type { DocumentKind } from "@/generated/prisma/client";
+import { contentsMatch, DAMAGED_FILE } from "@/lib/file-contents";
+import { reportFailure } from "@/lib/report-failure";
 
 /**
  * Writes for patient documents, prescriptions and consent forms.
@@ -25,13 +28,6 @@ interface ActionResult {
   error?: string;
 }
 
-
-/**
- * Bytes live in Postgres (no blob store is configured), so the cap is what
- * keeps the table sane. 5MB comfortably holds a compressed bitewing or a
- * multi-page PDF report.
- */
-const MAX_BYTES = 5 * 1024 * 1024;
 
 const ALLOWED_TYPES = new Set([
   "image/png",
@@ -62,15 +58,14 @@ export async function uploadPatientDocument(formData: FormData): Promise<ActionR
     if (!patient) return { ok: false, error: "Patient not found." };
     if (!title) return { ok: false, error: "Give the document a title." };
     if (!(file instanceof File) || file.size === 0) return { ok: false, error: "Choose a file to upload." };
-    if (file.size > MAX_BYTES) {
-      return { ok: false, error: `That file is ${(file.size / 1024 / 1024).toFixed(1)}MB — the limit is 5MB.` };
-    }
+    if (file.size > MAX_UPLOAD_BYTES) return { ok: false, error: tooBigMessage(file.size) };
     if (!ALLOWED_TYPES.has(file.type)) {
       return { ok: false, error: "Upload a PNG, JPEG, WebP or PDF." };
     }
 
     const kind = DOCUMENT_KINDS.has(kindRaw) ? kindRaw : "OTHER";
     const bytes = Buffer.from(await file.arrayBuffer());
+    if (!contentsMatch(bytes, file.type)) return { ok: false, error: DAMAGED_FILE };
 
     const created = await prisma.document.create({
       data: {
@@ -98,7 +93,8 @@ export async function uploadPatientDocument(formData: FormData): Promise<ActionR
 
     revalidatePatient(patientId);
     return { ok: true };
-  } catch {
+  } catch (error) {
+    reportFailure("uploadPatientDocument", error);
     return { ok: false, error: "Couldn't upload that document. Please try again." };
   }
 }
@@ -125,7 +121,8 @@ export async function deletePatientDocument(documentId: string): Promise<ActionR
 
     revalidatePatient(existing.patientId);
     return { ok: true };
-  } catch {
+  } catch (error) {
+    reportFailure("deletePatientDocument", error);
     return { ok: false, error: "Couldn't remove that document. Please try again." };
   }
 }
@@ -189,7 +186,8 @@ export async function addPrescription(input: {
 
     revalidatePatient(input.patientId);
     return { ok: true };
-  } catch {
+  } catch (error) {
+    reportFailure("addPrescription", error);
     return { ok: false, error: "Couldn't save that prescription. Please try again." };
   }
 }
@@ -218,7 +216,8 @@ export async function setPrescriptionStatus(
 
     revalidatePatient(existing.patientId);
     return { ok: true };
-  } catch {
+  } catch (error) {
+    reportFailure("setPrescriptionStatus", error);
     return { ok: false, error: "Couldn't update that prescription. Please try again." };
   }
 }
@@ -255,7 +254,8 @@ export async function issueConsentForm(input: {
 
     revalidatePatient(input.patientId);
     return { ok: true };
-  } catch {
+  } catch (error) {
+    reportFailure("issueConsentForm", error);
     return { ok: false, error: "Couldn't issue that form. Please try again." };
   }
 }
@@ -297,7 +297,8 @@ export async function signConsentForm(formId: string, signatureName: string): Pr
 
     revalidatePatient(patient.id);
     return { ok: true };
-  } catch {
+  } catch (error) {
+    reportFailure("signConsentForm", error);
     return { ok: false, error: "Couldn't record your signature. Please try again." };
   }
 }

@@ -8,6 +8,7 @@ import { useCan } from "@/components/auth/Permissions";
 import { setPatientStatus } from "@/lib/actions/set-patient-status";
 import { PATIENT_STATUS_LABEL } from "@/components/dentist/PatientStatusBadge";
 import type { PatientStatus } from "@/generated/prisma/client";
+import { attempt } from "@/lib/attempt";
 
 export interface PatientStatusMenuProps {
   patientId: string;
@@ -83,7 +84,7 @@ export function PatientStatusMenu({ patientId, patientName, status }: PatientSta
     if (busy) return;
     setBusy(true);
     setError(null);
-    const result = await setPatientStatus({ patientId, status: next });
+    const result = await attempt(setPatientStatus({ patientId, status: next }));
     setBusy(false);
 
     if (result.ok) {

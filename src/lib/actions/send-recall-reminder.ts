@@ -1,16 +1,19 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/auth/authorize";
 import { writeAuditLog } from "@/lib/auth/audit-log";
 import { sendMessage } from "@/lib/data/messaging";
+import { notifyPatientMessage, notifyPatientRecall } from "@/lib/notify";
 import {
   RECALL_REMINDER_ACTION,
   RECALL_REMINDER_COOLDOWN_DAYS,
   RECALL_REMINDER_COOLDOWN_MS,
   recallReminderBody,
 } from "@/lib/recall-reminder";
+import { reportFailure } from "@/lib/report-failure";
 
 export interface SendRecallReminderResult {
   ok: boolean;
@@ -20,22 +23,11 @@ export interface SendRecallReminderResult {
 }
 
 /**
- * Sends a recall reminder on a patient's care-team thread.
+ * Reminds a patient that they are due back: a message in their Purity inbox
+ * when they have a login, otherwise an email when the practice can send one.
  *
- * Split out of the generic `sendPatientMessage` the Follow-ups card used to
- * call, for two reasons:
- *
- *  - It de-duplicates. The card disabled its own button after a send, but
- *    that lived in local state, so a refresh re-armed it and the same
- *    patient could be sent the same nudge repeatedly. The cooldown is
- *    checked here against the audit trail, which survives reloads, other
- *    tabs and other staff members.
- *  - It leaves a record. A message in the thread says a reminder was sent;
- *    it doesn't say who pressed the button. The audit row does, and it is
- *    what the cooldown reads back.
- *
- * Gated on `messaging.reply` rather than a role list so an admin can decide
- * who chases recalls.
+ * At most one per patient per week, checked against the audit trail so the
+ * limit holds across reloads, tabs and staff.
  */
 export async function sendRecallReminder(patientId: string): Promise<SendRecallReminderResult> {
   try {
@@ -48,21 +40,12 @@ export async function sendRecallReminder(patientId: string): Promise<SendRecallR
         id: true,
         firstName: true,
         phone: true,
-        recallStatus: true,
+        email: true,
         canMessageCareTeam: true,
-        user: { select: { isActive: true } },
+        user: { select: { isActive: true, passwordSetAt: true } },
       },
     });
     if (!patient) return { ok: false, error: "That patient is no longer in this practice." };
-
-    // The reminder only exists in the patient portal. Saving one for someone
-    // who can't sign in would mark them "Reminded" while nobody was told.
-    if (!patient.user?.isActive) {
-      return {
-        ok: false,
-        error: `${patient.firstName} has no Purity login, so a message wouldn't reach them. Please call ${patient.phone ?? "them"}.`,
-      };
-    }
 
     const recent = await prisma.auditLog.findFirst({
       where: {
@@ -81,13 +64,23 @@ export async function sendRecallReminder(patientId: string): Promise<SendRecallR
       };
     }
 
-    await sendMessage({
-      organizationId,
-      patientId: patient.id,
-      sender: "PROVIDER",
-      senderUserId: session.user.id,
-      body: recallReminderBody(patient.firstName, patient.recallStatus, patient.canMessageCareTeam),
-    });
+    const canSignIn = Boolean(patient.user?.isActive && patient.user.passwordSetAt);
+    if (canSignIn) {
+      await sendMessage({
+        organizationId,
+        patientId: patient.id,
+        sender: "PROVIDER",
+        senderUserId: session.user.id,
+        body: recallReminderBody(patient.firstName, patient.canMessageCareTeam),
+      });
+      after(() => notifyPatientMessage(patient.id));
+    } else if (!(await notifyPatientRecall(patient.id))) {
+      // Nothing would reach them, so don't mark them as reminded.
+      return {
+        ok: false,
+        error: `${patient.firstName} has no Purity login, so a message wouldn't reach them. Please call ${patient.phone ?? "them"}.`,
+      };
+    }
 
     await writeAuditLog({
       organizationId,
@@ -95,21 +88,17 @@ export async function sendRecallReminder(patientId: string): Promise<SendRecallR
       action: RECALL_REMINDER_ACTION,
       resourceType: "Patient",
       resourceId: patient.id,
-      metadata: { recallStatus: patient.recallStatus },
+      metadata: { by: canSignIn ? "message" : "email" },
     });
 
-    for (const path of [
-      "/dashboard",
-      "/hygienist/dashboard",
-      "/receptionist/dashboard",
-      "/hygienist/messages",
-      "/patient/messages",
-    ]) {
-      revalidatePath(path);
+    for (const portal of ["", "/hygienist", "/receptionist"]) {
+      revalidatePath(`${portal}/dashboard`);
+      revalidatePath(`${portal}/messages`);
     }
-
+    revalidatePath("/patient/messages");
     return { ok: true };
-  } catch {
+  } catch (error) {
+    reportFailure("sendRecallReminder", error);
     return { ok: false, error: "Couldn't send that reminder. Please try again." };
   }
 }

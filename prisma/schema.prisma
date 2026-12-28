@@ -1,11 +1,9 @@
 // Prisma schema for Purity — a role-based dental clinic practice-management app.
 //
 // Scope note: this file defines the full multi-tenant data model for the
-// foundation phase (Organization, User/RBAC, Patient, Appointment, Treatment
-// Plan, Perio Chart, Billing, Audit Log). No migrations have been run against
-// a live database yet — see the task README/spec: `prisma generate` only
-// (schema validity + client generation). `prisma migrate dev` / `db push`
-// are a follow-up once real Postgres credentials are available.
+// app (Organization, User/RBAC, Patient, Appointment, Treatment Plan, Perio
+// Chart, Billing, Audit Log). Change it with a migration in
+// `prisma/migrations`, applied by `prisma migrate deploy`.
 
 generator client {
   provider = "prisma-client"
@@ -62,6 +60,19 @@ enum InvoicePaymentMethod {
   CARECREDIT
   HSA
   CASH
+  CARD
+  CHECK
+  /// Paid by the patient through the portal, confirmed by the payment provider.
+  ONLINE
+  OTHER
+}
+
+/// What a password link is for. Both set a password; an INVITE is also the
+/// first way into an account, so it lasts longer and asks a patient for
+/// their date of birth.
+enum TokenPurpose {
+  RESET
+  INVITE
 }
 
 /// Whether someone is at their chair or stepped away. Self-set from the
@@ -100,9 +111,9 @@ enum PatientStatus {
 /// A dental clinic tenant. Every tenant-scoped table carries an
 /// `organizationId` foreign key so the app can be deployed multi-clinic.
 model Organization {
-  id        String   @id @default(cuid())
-  name      String
-  timezone  String   @default("America/New_York")
+  id       String @id @default(cuid())
+  name     String
+  timezone String @default("America/New_York")
 
   /// Practice contact details, shown on invoices and editable by an admin
   /// from Practice settings. Nullable because a fresh organization has none
@@ -111,21 +122,37 @@ model Organization {
   email       String?
   addressLine String?
 
+  /// Opening hours, as minutes after midnight on the practice's own clock.
+  /// Patients can only book inside them; staff can book around them.
+  openMinutes      Int      @default(480)
+  closeMinutes     Int      @default(1020)
+  /// Open weekdays, 0 = Sunday.
+  workDays         Int[]    @default([1, 2, 3, 4, 5])
+  /// Holidays and other closed days, as "YYYY-MM-DD".
+  closedDates      String[] @default([])
+  /// Sales tax on invoices in hundredths of a percent (825 = 8.25%). Zero by
+  /// default: most places don't tax dental treatment.
+  taxRateBps       Int      @default(0)
+  /// Staff are signed out after this many minutes without activity.
+  staffIdleMinutes Int      @default(15)
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  users            User[]
-  patients         Patient[]
-  appointments     Appointment[]
+  users              User[]
+  patients           Patient[]
+  appointments       Appointment[]
   treatmentPlanItems TreatmentPlanItem[]
   perioChartEntries  PerioChartEntry[]
-  invoices         Invoice[]
-  auditLogs        AuditLog[]
-  conversations    Conversation[]
-  waitlistEntries  WaitlistEntry[]
-  documents        Document[]
-  prescriptions    Prescription[]
-  consentForms     ConsentForm[]
+  invoices           Invoice[]
+  auditLogs          AuditLog[]
+  conversations      Conversation[]
+  waitlistEntries    WaitlistEntry[]
+  documents          Document[]
+  prescriptions      Prescription[]
+  consentForms       ConsentForm[]
+  feeItems           FeeItem[]
+  clinicalNotes      ClinicalNote[]
 
   @@map("organizations")
 }
@@ -148,6 +175,10 @@ model User {
   /// password, and never select/return this column to a client — see
   /// `src/lib/auth/password.ts` for hashing/verification.
   passwordHash String
+
+  /// When the owner chose this password. Null while an invited account has
+  /// not been set up yet; nobody else ever picks a password for them.
+  passwordSetAt DateTime?
 
   /// Presence, shown as a dot on this user's avatar. Defaults to available
   /// so an account that never touches it reads the way it always has.
@@ -216,6 +247,7 @@ model User {
   // Staff who uploaded a document / wrote a prescription.
   documentsUploaded    Document[]     @relation("DocumentUploader")
   prescriptionsWritten Prescription[] @relation("PrescriptionPrescriber")
+  clinicalNotesWritten ClinicalNote[] @relation("ClinicalNoteAuthor")
 
   @@index([organizationId])
   @@index([organizationId, role])
@@ -232,11 +264,15 @@ model User {
 /// (backup, read replica, etc.) can't be used to replay live sessions.
 /// See `src/lib/auth/session.ts` for creation/validation/revocation.
 model Session {
-  id            String   @id @default(cuid())
-  userId        String
-  tokenHash     String   @unique
-  expiresAt     DateTime
-  createdAt     DateTime @default(now())
+  id          String   @id @default(cuid())
+  userId      String
+  tokenHash   String   @unique
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+  lastSeenAt  DateTime @default(now())
+  /// Signed out after this long without activity. Null only for a patient who
+  /// chose to stay signed in on their own device.
+  idleMinutes Int?     @default(15)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -249,12 +285,13 @@ model Session {
 /// raw token is stored — the raw token is embedded in the reset link and
 /// never persisted. See `src/lib/auth/password-reset.ts`.
 model PasswordResetToken {
-  id        String    @id @default(cuid())
+  id        String       @id @default(cuid())
   userId    String
-  tokenHash String    @unique
+  tokenHash String       @unique
+  purpose   TokenPurpose @default(RESET)
   expiresAt DateTime
   usedAt    DateTime?
-  createdAt DateTime  @default(now())
+  createdAt DateTime     @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -263,19 +300,30 @@ model PasswordResetToken {
   @@map("password_reset_tokens")
 }
 
+/// Attempt counter for sign-in and password links. In the database so the
+/// limit holds however many server instances are running.
+model RateLimit {
+  key         String   @id
+  count       Int
+  windowStart DateTime
+
+  @@index([windowStart])
+  @@map("rate_limits")
+}
+
 // ---------------------------------------------------------------------------
 // Patient
 // ---------------------------------------------------------------------------
 
 model Patient {
-  id             String      @id @default(cuid())
-  organizationId String
-  userId         String?     @unique
-  firstName      String
-  lastName       String
-  dateOfBirth    DateTime
-  sex            PatientSex  @default(UNKNOWN)
-  status         PatientStatus @default(ACTIVE)
+  id                 String        @id @default(cuid())
+  organizationId     String
+  userId             String?       @unique
+  firstName          String
+  lastName           String
+  dateOfBirth        DateTime
+  sex                PatientSex    @default(UNKNOWN)
+  status             PatientStatus @default(ACTIVE)
   /// Whether this patient may start/continue their care-team message thread
   /// (the Patient portal's Messages page). Granted and revoked by the front
   /// desk, so a practice can decide per patient who gets a direct line to the
@@ -288,15 +336,15 @@ model Patient {
   /// Gates the PATIENT side only. Staff can always open a thread with a
   /// patient — revoking access stops the patient replying, it does not hide
   /// the history from either side.
-  canMessageCareTeam Boolean @default(false)
-  phone          String?
-  email          String?
-  photoUrl       String?
+  canMessageCareTeam Boolean       @default(false)
+  phone              String?
+  email              String?
+  photoUrl           String?
 
   // Billing snapshot fields (kept denormalized for fast dashboard/list reads;
   // source of truth for transactions is the Invoice/InvoiceLineItem tables).
-  insuranceProvider String?
-  insurancePlan     String?
+  insuranceProvider       String?
+  insurancePlan           String?
   /// Annual benefit maximum for the plan above, in cents. Nullable because
   /// it isn't known for every plan (and is meaningless for an uninsured
   /// patient) — the Bills page shows the coverage bar only when it's set,
@@ -304,25 +352,30 @@ model Patient {
   /// of it has been used is never stored: it's summed from this year's
   /// invoice `insuranceAdjustmentCents` so the two can't drift apart.
   insuranceAnnualMaxCents Int?
-  balanceCents      Int      @default(0)
+  balanceCents            Int     @default(0)
 
   // Clinical snapshot fields shown on dashboard/profile cards.
-  medicalAlerts   String[] @default([]) // e.g. "Penicillin allergy", "Sensitive gums"
-  conditions      String[] @default([]) // e.g. "Type 2 diabetes"
-  medications     String[] @default([]) // what they take, not what we prescribe — see Prescription
+  medicalAlerts     String[]  @default([]) // e.g. "Penicillin allergy", "Sensitive gums"
+  conditions        String[]  @default([]) // e.g. "Type 2 diabetes"
+  medications       String[]  @default([]) // what they take, not what we prescribe — see Prescription
   /// When someone last confirmed the three lists above with the patient.
   /// An empty `medicalAlerts` is ambiguous without it: set means "asked, no
   /// known allergies", null means nobody has asked yet.
   medicalReviewedAt DateTime?
-  lastCleaningAt  DateTime?
-  recallStatus    String?   // e.g. "Due in 2 weeks", "Overdue"
-  nextApptAt      DateTime?
+  /// How often this patient should come back. Drives the recall status.
+  recallMonths      Int       @default(6)
+  // The next three are worked out from appointments on every read (see
+  // `withDerivedVisitDates` in src/lib/data/patients.ts). The stored values
+  // are only a fallback for patients with no visits recorded here yet.
+  lastCleaningAt    DateTime?
+  recallStatus      String? // e.g. "Due in 2 weeks", "Overdue"
+  nextApptAt        DateTime?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  user         User?         @relation("PatientUser", fields: [userId], references: [id], onDelete: SetNull)
+  user         User?        @relation("PatientUser", fields: [userId], references: [id], onDelete: SetNull)
 
   appointments       Appointment[]
   treatmentPlanItems TreatmentPlanItem[]
@@ -333,9 +386,11 @@ model Patient {
   documents          Document[]
   prescriptions      Prescription[]
   consentForms       ConsentForm[]
+  clinicalNotes      ClinicalNote[]
 
   @@index([organizationId])
   @@index([organizationId, lastName, firstName])
+  @@index([organizationId, dateOfBirth])
   @@map("patients")
 }
 
@@ -352,13 +407,16 @@ model Appointment {
   procedureType  String
   notes          String?
 
-  /// Whether this appointment was completed at/near its scheduled start
-  /// time. Null until the visit is completed. There is no real check-in/
-  /// arrival timestamp captured anywhere in the app yet, so this is a
-  /// best-effort punctuality signal (seeded with a realistic distribution
-  /// for historical data) rather than a precisely measured one — see the
-  /// Dashboard "On time %" stat in src/lib/data/appointments.ts.
+  /// Stamped as staff move the visit along (see `set-appointment-status.ts`).
+  checkedInAt     DateTime?
+  startedAt       DateTime?
+  completedAt     DateTime?
+  /// Whether treatment started within 15 minutes of the booked time. Null
+  /// until the visit is completed, and when it was closed out afterwards
+  /// without anyone recording when it started.
   completedOnTime Boolean?
+  /// When the "your visit is tomorrow" email went out, so it goes once.
+  reminderSentAt  DateTime?
 
   // Stored as UTC instants; render in Organization.timezone at the UI layer.
   startTime DateTime
@@ -374,6 +432,7 @@ model Appointment {
   @@index([organizationId])
   @@index([providerId, startTime])
   @@index([patientId, startTime])
+  @@index([organizationId, startTime])
   @@map("appointments")
 }
 
@@ -385,11 +444,11 @@ model TreatmentPlanItem {
   id             String              @id @default(cuid())
   organizationId String
   patientId      String
-  tooth          String              // e.g. "#14" or a named surface
-  quadrant       String              // e.g. "Upper Left"
-  procedure      String              // e.g. "Composite Filling"
+  tooth          String // e.g. "#14" or a named surface
+  quadrant       String // e.g. "Upper Left"
+  procedure      String // e.g. "Composite Filling"
   status         TreatmentPlanStatus @default(PLANNED)
-  recallInterval String?             // e.g. "6 months"
+  recallInterval String? // e.g. "6 months"
   notes          String?
 
   createdAt DateTime @default(now())
@@ -409,10 +468,10 @@ model TreatmentPlanItem {
 
 /// One row per charting session for a patient (trend over time).
 model PerioChartEntry {
-  id             String   @id @default(cuid())
-  organizationId String
-  patientId      String
-  chartedAt      DateTime @default(now())
+  id               String   @id @default(cuid())
+  organizationId   String
+  patientId        String
+  chartedAt        DateTime @default(now())
   avgPocketDepthMm Float
   bleedingPercent  Float
   notes            String?
@@ -433,40 +492,44 @@ model PerioChartEntry {
 // ---------------------------------------------------------------------------
 
 model Invoice {
-  id             String        @id @default(cuid())
+  id                       String                @id @default(cuid())
   /// DB-sequence-backed human-readable number (rendered as "INV-{1000 +
   /// invoiceSeq}") — race-safe under concurrent creates, unlike a
   /// count()-based scheme. See `invoiceNumber()` in src/lib/data/billing.ts.
-  invoiceSeq     Int           @default(autoincrement())
+  invoiceSeq               Int                   @default(autoincrement())
   /// Made by the form that raised the invoice, one per submission, so the
   /// same submission arriving twice can't bill the patient twice.
-  submissionId   String?       @unique
-  organizationId String
-  patientId      String
+  submissionId             String?               @unique
+  organizationId           String
+  patientId                String
   /// The dentist/hygienist who performed the billed treatment ("Treating
   /// Dentist" on the invoice detail view). Nullable — invoices created
   /// before this column existed, or created manually without picking a
   /// provider, won't have one.
-  providerId     String?
-  status         InvoiceStatus @default(PENDING)
-  issuedAt       DateTime      @default(now())
-  dueAt          DateTime
+  providerId               String?
+  status                   InvoiceStatus         @default(PENDING)
+  issuedAt                 DateTime              @default(now())
+  dueAt                    DateTime
   /// Amount actually owed — the single source of truth used everywhere
   /// (invoice list "Amount" column, Patient.balanceCents increment/
   /// decrement, billingSummary aggregates). Computed once at creation as
   /// subtotal (sum of line items) - insuranceAdjustmentCents + taxCents;
   /// never re-derive it differently in a different view, or amounts will
   /// disagree across pages.
-  totalCents     Int           @default(0)
-  /// Placeholder heuristic (not real insurance-plan adjudication): a flat
-  /// discount applied at creation time when the patient has insurance on
-  /// file. See createInvoiceFromTreatment in src/lib/data/billing.ts.
-  insuranceAdjustmentCents Int @default(0)
-  /// Placeholder flat-rate tax applied at creation time.
-  taxCents       Int           @default(0)
-  paymentMethod     InvoicePaymentMethod?
-  paymentMethodLast4 String?
-  notes          String?
+  totalCents               Int                   @default(0)
+  /// What insurance is expected to cover, entered by whoever raised the invoice.
+  insuranceAdjustmentCents Int                   @default(0)
+  /// The practice's tax rate at the time, applied after insurance.
+  taxCents                 Int                   @default(0)
+  paidAt                   DateTime?
+  paymentMethod            InvoicePaymentMethod?
+  paymentMethodLast4       String?
+  /// The payment provider's checkout page for this invoice, reused while it
+  /// is open so two tabs can't pay the same invoice twice.
+  checkoutSessionId        String?
+  /// The payment provider's id for the money received.
+  onlinePaymentId          String?               @unique
+  notes                    String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -484,24 +547,43 @@ model Invoice {
 }
 
 model InvoiceLineItem {
-  id          String   @id @default(cuid())
-  invoiceId   String
-  description String
-  procedureCode String?
+  id             String   @id @default(cuid())
+  invoiceId      String
+  description    String
+  procedureCode  String?
   /// Tooth number/quadrant this line item applies to, e.g. "#14" or "Upper
   /// Left" — same shape as TreatmentPlanItem.tooth/.quadrant above, shown
   /// as a single "Tooth / Quadrant" column on the invoice detail view.
-  tooth       String?
-  quadrant    String?
-  quantity    Int      @default(1)
+  tooth          String?
+  quadrant       String?
+  quantity       Int      @default(1)
   unitPriceCents Int
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
   invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
 
   @@index([invoiceId])
   @@map("invoice_line_items")
+}
+
+/// The practice's own services and prices, offered when logging treatment or
+/// raising an invoice. An invoice line copies the name and price, so changing
+/// an item here never changes a bill that already went out.
+model FeeItem {
+  id             String   @id @default(cuid())
+  organizationId String
+  name           String
+  procedureCode  String?
+  priceCents     Int
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, isActive])
+  @@map("fee_items")
 }
 
 // ---------------------------------------------------------------------------
@@ -513,7 +595,7 @@ model WaitlistEntry {
   id                 String   @id @default(cuid())
   organizationId     String
   patientId          String
-  reason             String   // e.g. "Open time / ASAP"
+  reason             String // e.g. "Open time / ASAP"
   requestedProcedure String
   createdAt          DateTime @default(now())
 
@@ -539,6 +621,9 @@ model Conversation {
   id             String   @id @default(cuid())
   organizationId String
   patientId      String   @unique
+  /// When staff marked the thread as needing no answer. A later message from
+  /// the patient puts it back on the waiting list.
+  doneAt         DateTime?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
@@ -580,8 +665,8 @@ model AuditLog {
   id             String   @id @default(cuid())
   organizationId String
   actorUserId    String?
-  action         String   // e.g. "invoice.marked_paid", "appointment.rescheduled"
-  resourceType   String   // e.g. "Invoice", "Appointment", "Patient"
+  action         String // e.g. "invoice.marked_paid", "appointment.rescheduled"
+  resourceType   String // e.g. "Invoice", "Appointment", "Patient"
   resourceId     String
   metadata       Json?
   createdAt      DateTime @default(now())
@@ -589,8 +674,8 @@ model AuditLog {
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   actor        User?        @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
 
-  @@index([organizationId])
-  @@index([organizationId, resourceType, resourceId])
+  @@index([organizationId, createdAt])
+  @@index([organizationId, resourceId])
   @@index([actorUserId])
   @@map("audit_logs")
 }
@@ -639,6 +724,25 @@ model Document {
   @@index([organizationId])
   @@index([patientId, uploadedAt])
   @@map("documents")
+}
+
+/// A clinician's note on a visit. Append-only: a correction is a new note, so
+/// the record always shows what was written and when.
+model ClinicalNote {
+  id             String   @id @default(cuid())
+  organizationId String
+  patientId      String
+  authorId       String?
+  body           String
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  patient      Patient      @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  author       User?        @relation("ClinicalNoteAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId])
+  @@index([patientId, createdAt])
+  @@map("clinical_notes")
 }
 
 enum PrescriptionStatus {

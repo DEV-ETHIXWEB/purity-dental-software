@@ -10,42 +10,13 @@ import {
 import { formatCentsAsCurrency } from "@/lib/billing-format";
 import type { InvoiceLineItem } from "@/generated/prisma/client";
 
-/**
- * Which identifier the second column carries.
- *
- * The three invoice detail pages disagreed on this: the Dentist view shows
- * the tooth and quadrant a line item applies to, while the Hygienist and
- * Front Desk views show the procedure code. That was the only difference
- * between three otherwise identical copies of this markup, so it is the one
- * thing the shared component takes as a prop.
- */
-export type InvoiceLineItemsColumn = "tooth" | "code";
-
-function secondaryLabel(column: InvoiceLineItemsColumn): string {
-  return column === "tooth" ? "Tooth / Quadrant" : "Code";
+/** The procedure code, tooth and quadrant, whichever are on record. */
+function secondaryValue(item: InvoiceLineItem): string {
+  return [item.procedureCode, item.tooth, item.quadrant].filter(Boolean).join(" · ");
 }
 
-function secondaryValue(item: InvoiceLineItem, column: InvoiceLineItemsColumn): string {
-  if (column === "code") return item.procedureCode ?? "—";
-  return [item.tooth, item.quadrant].filter(Boolean).join(" · ") || "—";
-}
-
-/**
- * Invoice line items — table on desktop, stacked cards on a phone.
- *
- * Extracted from the three invoice detail pages, which each carried their
- * own copy. Beyond the duplication, the shared `Table` primitive sets
- * `min-w-[640px]`: right for five columns, but on a 375px screen it forced
- * the billing document to be read by dragging it sideways inside its card.
- * The cards carry the same five fields with no scrolling.
- */
-export function InvoiceLineItemsTable({
-  items,
-  column,
-}: {
-  items: InvoiceLineItem[];
-  column: InvoiceLineItemsColumn;
-}) {
+/** What an invoice is for. A table where there is room, stacked cards where there isn't. */
+export function InvoiceLineItemsTable({ items }: { items: InvoiceLineItem[] }) {
   if (items.length === 0) {
     return <p className="text-sm text-text-secondary">No line items on this invoice.</p>;
   }
@@ -57,7 +28,7 @@ export function InvoiceLineItemsTable({
           <TableHead>
             <TableRow>
               <TableHeaderCell>Description</TableHeaderCell>
-              <TableHeaderCell>{secondaryLabel(column)}</TableHeaderCell>
+              <TableHeaderCell>Code / Tooth</TableHeaderCell>
               <TableHeaderCell>Qty</TableHeaderCell>
               <TableHeaderCell>Unit Price</TableHeaderCell>
               <TableHeaderCell>Amount</TableHeaderCell>
@@ -68,7 +39,7 @@ export function InvoiceLineItemsTable({
               <TableRow key={item.id}>
                 <TableCell className="text-text-primary">{item.description}</TableCell>
                 <TableCell className="text-text-secondary">
-                  {secondaryValue(item, column)}
+                  {secondaryValue(item) || "—"}
                 </TableCell>
                 <TableCell className="text-text-secondary">{item.quantity}</TableCell>
                 <TableCell className="text-text-secondary">
@@ -97,9 +68,7 @@ export function InvoiceLineItemsTable({
                 {formatCentsAsCurrency(item.unitPriceCents * item.quantity)}
               </p>
             </div>
-            <p className="mt-1 text-xs text-text-secondary">
-              {secondaryLabel(column)}: {secondaryValue(item, column)}
-            </p>
+            {secondaryValue(item) && <p className="mt-1 text-xs text-text-secondary">{secondaryValue(item)}</p>}
             <p className="mt-0.5 text-xs text-text-secondary">
               {item.quantity} × {formatCentsAsCurrency(item.unitPriceCents)}
             </p>

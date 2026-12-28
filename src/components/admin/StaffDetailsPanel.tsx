@@ -11,21 +11,17 @@ import {
   updateStaffMember,
   setStaffRole,
   setStaffActive,
-  resetStaffPassword,
+  sendStaffPasswordLink,
 } from "@/lib/actions/manage-staff";
+import { InvitationNotice } from "@/components/auth/InvitationNotice";
+import type { InvitationResult } from "@/lib/invitations";
 import { STAFF_ROLES, ROLE_LABELS, type StaffMember } from "@/lib/staff-format";
 import type { UserRole } from "@/generated/prisma/client";
 import { cn } from "@/lib/cn";
+import { attempt } from "@/lib/attempt";
 
 const FIELD_CLASSES =
   "h-10 w-full rounded-[var(--radius-md)] border border-border bg-surface px-3 text-sm text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-blue)]";
-
-function suggestPassword(): string {
-  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
-  const bytes = new Uint32Array(16);
-  crypto.getRandomValues(bytes);
-  return Array.from(bytes, (n) => alphabet[n % alphabet.length]).join("");
-}
 
 export function StaffDetailsPanel({ member, isSelf }: { member: StaffMember; isSelf: boolean }) {
   const router = useRouter();
@@ -39,8 +35,10 @@ export function StaffDetailsPanel({ member, isSelf }: { member: StaffMember; isS
   const [role, setRole] = useState<UserRole>(member.role);
   const [roleStatus, setRoleStatus] = useState<string | null>(null);
 
-  const [newPassword, setNewPassword] = useState("");
-  const [passwordStatus, setPasswordStatus] = useState<string | null>(null);
+  const [invitation, setInvitation] = useState<InvitationResult | null>(null);
+  const [sendingLink, setSendingLink] = useState(false);
+  const [linkError, setLinkError] = useState<string | null>(null);
+  const isInvited = member.passwordSetAt === null;
 
   const [accessStatus, setAccessStatus] = useState<string | null>(null);
   const [confirmingDeactivate, setConfirmingDeactivate] = useState(false);
@@ -50,7 +48,7 @@ export function StaffDetailsPanel({ member, isSelf }: { member: StaffMember; isS
     if (savingDetails) return;
     setSavingDetails(true);
     setDetailsStatus(null);
-    const result = await updateStaffMember({ userId: member.id, name, email, phone });
+    const result = await attempt(updateStaffMember({ userId: member.id, name, email, phone }));
     setDetailsStatus(result.ok ? "Saved." : (result.error ?? "Couldn't save those changes."));
     if (result.ok) router.refresh();
     setSavingDetails(false);
@@ -60,7 +58,7 @@ export function StaffDetailsPanel({ member, isSelf }: { member: StaffMember; isS
     const previous = role;
     setRole(next);
     setRoleStatus(null);
-    const result = await setStaffRole({ userId: member.id, role: next });
+    const result = await attempt(setStaffRole({ userId: member.id, role: next }));
     if (result.ok) {
       setRoleStatus("Role updated.");
       router.refresh();
@@ -72,7 +70,7 @@ export function StaffDetailsPanel({ member, isSelf }: { member: StaffMember; isS
 
   async function changeActive(next: boolean) {
     setAccessStatus(null);
-    const result = await setStaffActive({ userId: member.id, isActive: next });
+    const result = await attempt(setStaffActive({ userId: member.id, isActive: next }));
     if (result.ok) {
       setAccessStatus(next ? "Account reactivated." : "Account deactivated.");
       setConfirmingDeactivate(false);
@@ -82,15 +80,18 @@ export function StaffDetailsPanel({ member, isSelf }: { member: StaffMember; isS
     }
   }
 
-  async function resetPassword(e: FormEvent) {
-    e.preventDefault();
-    setPasswordStatus(null);
-    const result = await resetStaffPassword({ userId: member.id, password: newPassword });
-    if (result.ok) {
-      setPasswordStatus("Password reset. Give them the new one — they've been signed out.");
-      setNewPassword("");
-    } else {
-      setPasswordStatus(result.error ?? "Couldn't reset that password.");
+  async function sendLink() {
+    if (sendingLink) return;
+    setSendingLink(true);
+    setLinkError(null);
+    try {
+      const result = await sendStaffPasswordLink(member.id);
+      if (result.ok && result.invitation) setInvitation(result.invitation);
+      else setLinkError(result.error ?? "Couldn't make that link. Please try again.");
+    } catch {
+      setLinkError("Couldn't make that link. Please try again.");
+    } finally {
+      setSendingLink(false);
     }
   }
 
@@ -108,8 +109,8 @@ export function StaffDetailsPanel({ member, isSelf }: { member: StaffMember; isS
             <div className="min-w-0">
               <p className="truncate text-lg font-semibold text-text-primary">{member.name}</p>
               <p className="mt-1 flex flex-wrap items-center gap-2">
-                <Badge tone={member.isActive ? "success" : "neutral"}>
-                  {member.isActive ? "Active" : "Deactivated"}
+                <Badge tone={!member.isActive ? "neutral" : isInvited ? "warning" : "success"}>
+                  {!member.isActive ? "Deactivated" : isInvited ? "Invited" : "Active"}
                 </Badge>
                 <span className="text-sm text-text-secondary">{ROLE_LABELS[member.role]}</span>
                 {isSelf && <span className="text-xs text-text-secondary">· This is you</span>}
@@ -170,40 +171,36 @@ export function StaffDetailsPanel({ member, isSelf }: { member: StaffMember; isS
 
       <Card>
         <CardHeader>
-          <CardTitle>Password</CardTitle>
+          <CardTitle>{isInvited ? "Invitation" : "Password"}</CardTitle>
           <CardDescription>
-            For when someone is locked out. Setting a new one signs them out everywhere.
+            {isSelf
+              ? "Change your own password from Settings."
+              : isInvited
+                ? `${member.name} hasn't chosen a password yet. A new link replaces the last one.`
+                : "For when someone is locked out. Their password keeps working until they use the link."}
           </CardDescription>
         </CardHeader>
-        <CardContent>
-          <form onSubmit={resetPassword} className="flex flex-col gap-3">
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <Input
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                minLength={12}
-                required
-                autoComplete="off"
-                placeholder="New password (at least 12 characters)"
-                className="flex-1 font-mono"
-              />
+        {!isSelf && (
+          <CardContent className="flex flex-col gap-3">
+            {invitation ? (
+              <InvitationNotice invitation={invitation} email={member.email} onDone={() => setInvitation(null)} />
+            ) : (
               <Button
-                type="button"
                 variant="outline"
-                onClick={() => setNewPassword(suggestPassword())}
-                className="shrink-0"
+                className="self-start"
+                disabled={sendingLink || !member.isActive}
+                onClick={sendLink}
               >
-                Generate
+                {sendingLink ? "Sending…" : isInvited ? "Send invitation again" : "Send password link"}
               </Button>
-              <Button type="submit" variant="secondary" className="shrink-0">
-                Reset password
-              </Button>
-            </div>
-            <p aria-live="polite" className="text-xs text-text-secondary">
-              {passwordStatus}
-            </p>
-          </form>
-        </CardContent>
+            )}
+            {linkError && (
+              <p role="alert" className="text-sm text-error-text">
+                {linkError}
+              </p>
+            )}
+          </CardContent>
+        )}
       </Card>
 
       <Card>

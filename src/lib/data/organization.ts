@@ -1,5 +1,7 @@
 import "server-only";
+import { cache } from "react";
 import { prisma } from "@/lib/prisma";
+import type { PracticeHours } from "@/lib/practice-hours";
 import { DEFAULT_CLINIC_TIMEZONE } from "@/lib/datetime";
 
 /**
@@ -8,12 +10,12 @@ import { DEFAULT_CLINIC_TIMEZONE } from "@/lib/datetime";
  * rendered in (appointments are stored as UTC instants; see the note on
  * `Appointment.startTime` in prisma/schema.prisma).
  */
-export async function getOrganization(organizationId: string) {
+export const getOrganization = cache(async (organizationId: string) => {
   return prisma.organization.findUnique({
     where: { id: organizationId },
     select: { name: true, timezone: true },
   });
-}
+});
 
 /**
  * The full practice record the Admin portal's Practice settings edits.
@@ -31,6 +33,26 @@ export async function getPracticeDetails(organizationId: string) {
       phone: true,
       email: true,
       addressLine: true,
+      openMinutes: true,
+      closeMinutes: true,
+      workDays: true,
+      closedDates: true,
+      taxRateBps: true,
+      staffIdleMinutes: true,
+    },
+  });
+}
+
+/** When the practice is open, for working out which times can be booked. */
+export async function getPracticeHours(organizationId: string): Promise<PracticeHours> {
+  return prisma.organization.findUniqueOrThrow({
+    where: { id: organizationId },
+    select: {
+      timezone: true,
+      openMinutes: true,
+      closeMinutes: true,
+      workDays: true,
+      closedDates: true,
     },
   });
 }

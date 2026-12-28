@@ -35,6 +35,20 @@ export function refuseAccountChange(actor: Account, target: Account): string | n
   return target.role === "ADMIN" ? ADMIN_ONLY : null;
 }
 
+/**
+ * Getting a password link for an existing account. The link may be shown to
+ * whoever asked for it, so it must not be a way into prescribing for someone
+ * who can't prescribe.
+ */
+export function refusePasswordLink(actor: Account, target: Account): string | null {
+  const refused = refuseAccountChange(actor, target);
+  if (refused) return refused;
+  if (hasPermission(target, "prescriptions.manage") && !hasPermission(actor, "prescriptions.manage")) {
+    return "This person can prescribe, so only an admin can send them a password link.";
+  }
+  return null;
+}
+
 /** Creating an account with `role`, or moving `target` to `role`. */
 export function refuseRoleAssignment(
   actor: Account,

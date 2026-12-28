@@ -16,6 +16,7 @@ import {
 import { ROLE_LABELS } from "@/lib/staff-format";
 import type { UserRole } from "@/generated/prisma/client";
 import { cn } from "@/lib/cn";
+import { attempt } from "@/lib/attempt";
 
 type Choice = "default" | "allow" | "deny";
 
@@ -81,11 +82,11 @@ export function PermissionsPanel({
     setBusy(key);
     setNotice(null);
 
-    const result = await setStaffPermission({
+    const result = await attempt(setStaffPermission({
       userId,
       permission: key,
       value: choice === "default" ? null : choice === "allow",
-    });
+    }));
 
     if (result.ok) {
       setNotice("Saved.");
@@ -184,7 +185,7 @@ export function PermissionsPanel({
                                 "inline-flex items-center justify-center rounded-[var(--radius-sm)] text-xs font-medium transition-colors duration-200 ease-out",
                                 "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-blue)]",
                                 selected
-                                  ? "bg-[var(--color-brand-blue)] text-white"
+                                  ? "bg-[var(--color-brand-blue-text)] text-white"
                                   : "text-text-secondary hover:bg-surface-muted",
                                 (locked || busy === key) && "cursor-not-allowed opacity-50",
                               )}

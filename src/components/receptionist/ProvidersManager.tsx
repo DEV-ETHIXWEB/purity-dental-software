@@ -2,17 +2,28 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Check, Copy, Loader2, Pencil, Plus, UserPlus, X } from "lucide-react";
+import { Loader2, Pencil, Plus, UserPlus, X } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { cn } from "@/lib/cn";
-import { createProvider, updateProvider, setProviderActive } from "@/lib/actions/manage-providers";
-import type { User, UserRole } from "@/generated/prisma/client";
+import { InvitationNotice } from "@/components/auth/InvitationNotice";
+import { Modal } from "@/components/ui/Modal";
+import {
+  createProvider,
+  resendProviderInvitation,
+  setProviderActive,
+  upcomingVisitCount,
+  updateProvider,
+} from "@/lib/actions/manage-providers";
+import type { InvitationResult } from "@/lib/invitations";
+import type { UserRole } from "@/generated/prisma/client";
+import type { TeamMember } from "@/lib/provider";
+import { attempt } from "@/lib/attempt";
 
 export interface ProvidersManagerProps {
-  providers: User[];
+  providers: TeamMember[];
 }
 
 const ROLE_LABEL: Record<string, string> = { DENTIST: "Dentist", HYGIENIST: "Hygienist" };
@@ -23,26 +34,19 @@ const SELECT_CLASSES =
 const FIELD_CLASSES =
   "transition-colors duration-200 ease-out hover:border-border-strong focus:border-[var(--color-brand-blue)]";
 
-/**
- * The clinical side of the front desk's "Doctor & patient management":
- * add a dentist or hygienist, correct their details, and switch an account
- * off when they leave.
- *
- * A new account's temporary password is shown exactly once, right after it's
- * created — it is never stored in readable form, so there is no screen that
- * can show it again.
- */
+/** The front desk's clinician list: add one, correct their details, or switch them off when they leave. */
 export function ProvidersManager({ providers }: ProvidersManagerProps) {
   const router = useRouter();
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [tempPassword, setTempPassword] = useState<{
+  const [invited, setInvited] = useState<{
     email: string;
-    password: string;
+    invitation: InvitationResult;
     prescribingOff: boolean;
   } | null>(null);
-  const [copied, setCopied] = useState(false);
+  /** The clinician about to be disabled, and how many booked visits that leaves behind. */
+  const [disabling, setDisabling] = useState<{ provider: TeamMember; visits: number } | null>(null);
 
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -58,25 +62,47 @@ export function ProvidersManager({ providers }: ProvidersManagerProps) {
     if (busy) return;
     setBusy(true);
     setError(null);
-    const result = await createProvider({ name, email, role });
-    setBusy(false);
-    if (result.ok) {
-      setTempPassword({
-        email: email.trim().toLowerCase(),
-        password: result.temporaryPassword ?? "",
-        prescribingOff: result.prescribingOff ?? false,
-      });
-      setName("");
-      setEmail("");
-      setRole("DENTIST");
-      setAdding(false);
-      router.refresh();
-    } else {
-      setError(result.error ?? "Couldn't add that clinician.");
+    try {
+      const result = await createProvider({ name, email, role });
+      if (result.ok && result.invitation) {
+        setInvited({
+          email: email.trim().toLowerCase(),
+          invitation: result.invitation,
+          prescribingOff: result.prescribingOff ?? false,
+        });
+        setName("");
+        setEmail("");
+        setRole("DENTIST");
+        setAdding(false);
+        router.refresh();
+      } else {
+        setError(result.error ?? "Couldn't add that clinician.");
+      }
+    } catch {
+      setError("Couldn't add that clinician. Please try again.");
+    } finally {
+      setBusy(false);
     }
   }
 
-  function startEdit(provider: User) {
+  async function handleResend(provider: TeamMember) {
+    setTogglingId(provider.id);
+    setError(null);
+    try {
+      const result = await resendProviderInvitation(provider.id);
+      if (result.ok && result.invitation) {
+        setInvited({ email: provider.email, invitation: result.invitation, prescribingOff: false });
+      } else {
+        setError(result.error ?? "Couldn't make that link.");
+      }
+    } catch {
+      setError("Couldn't make that link. Please try again.");
+    } finally {
+      setTogglingId(null);
+    }
+  }
+
+  function startEdit(provider: TeamMember) {
     setEditingId(provider.id);
     setEditName(provider.name);
     setEditEmail(provider.email);
@@ -88,7 +114,7 @@ export function ProvidersManager({ providers }: ProvidersManagerProps) {
     if (!editingId || busy) return;
     setBusy(true);
     setError(null);
-    const result = await updateProvider({ providerId: editingId, name: editName, email: editEmail });
+    const result = await attempt(updateProvider({ providerId: editingId, name: editName, email: editEmail }));
     setBusy(false);
     if (result.ok) {
       setEditingId(null);
@@ -98,13 +124,32 @@ export function ProvidersManager({ providers }: ProvidersManagerProps) {
     }
   }
 
-  async function handleToggle(provider: User) {
+  async function setActive(provider: TeamMember, isActive: boolean) {
     setTogglingId(provider.id);
     setError(null);
-    const result = await setProviderActive(provider.id, !provider.isActive);
-    setTogglingId(null);
-    if (result.ok) router.refresh();
-    else setError(result.error ?? "Couldn't update that account.");
+    try {
+      const result = await setProviderActive(provider.id, isActive);
+      if (result.ok) router.refresh();
+      else setError(result.error ?? "Couldn't update that account.");
+    } catch {
+      setError("Couldn't update that account. Please try again.");
+    } finally {
+      setTogglingId(null);
+      setDisabling(null);
+    }
+  }
+
+  /** Disabling ends their session at once, so it asks first and says what is still booked. */
+  async function askToDisable(provider: TeamMember) {
+    setTogglingId(provider.id);
+    setError(null);
+    try {
+      setDisabling({ provider, visits: await upcomingVisitCount(provider.id) });
+    } catch {
+      setError("Couldn't check their bookings. Please try again.");
+    } finally {
+      setTogglingId(null);
+    }
   }
 
   return (
@@ -126,45 +171,19 @@ export function ProvidersManager({ providers }: ProvidersManagerProps) {
         </Button>
       </div>
 
-      {tempPassword && (
-        <div className="animate-scale-in flex flex-col gap-2 rounded-[var(--radius-lg)] border border-[var(--color-brand-blue)] bg-info-bg p-4">
-          <p className="text-sm font-semibold text-text-primary">Account created</p>
-          <p className="text-sm text-text-secondary">
-            Give <strong className="text-text-primary">{tempPassword.email}</strong> this one-time
-            password. It won&apos;t be shown again — they can change it from Settings.
-          </p>
-          {tempPassword.prescribingOff && (
+      {invited && (
+        <InvitationNotice
+          invitation={invited.invitation}
+          email={invited.email}
+          onDone={() => setInvited(null)}
+        >
+          {invited.prescribingOff && (
             <p className="text-sm text-text-secondary">
               They can&apos;t prescribe until an admin turns on{" "}
               <strong className="text-text-primary">Prescribe</strong> for them in Admin &gt; Staff.
             </p>
           )}
-          <div className="flex flex-wrap items-center gap-2">
-            <code className="rounded-[var(--radius-md)] border border-border bg-surface px-3 py-2 font-mono text-sm text-text-primary">
-              {tempPassword.password}
-            </code>
-            <Button
-              variant="outline"
-              size="sm"
-              className="min-h-11"
-              onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(tempPassword.password);
-                  setCopied(true);
-                  window.setTimeout(() => setCopied(false), 2000);
-                } catch {
-                  setCopied(false);
-                }
-              }}
-            >
-              {copied ? <Check className="h-4 w-4" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />}
-              {copied ? "Copied" : "Copy"}
-            </Button>
-            <Button variant="ghost" size="sm" className="min-h-11" onClick={() => setTempPassword(null)}>
-              Done
-            </Button>
-          </div>
-        </div>
+        </InvitationNotice>
       )}
 
       {adding && (
@@ -186,7 +205,7 @@ export function ProvidersManager({ providers }: ProvidersManagerProps) {
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="raj.kapoor@purity.dev"
+              placeholder="raj@example.com"
               required
               className={FIELD_CLASSES}
             />
@@ -206,7 +225,7 @@ export function ProvidersManager({ providers }: ProvidersManagerProps) {
             </div>
           </div>
           {error && (
-            <p role="alert" className="animate-rise-in text-sm text-error">
+            <p role="alert" className="animate-rise-in text-sm text-error-text">
               {error}
             </p>
           )}
@@ -231,7 +250,7 @@ export function ProvidersManager({ providers }: ProvidersManagerProps) {
       )}
 
       {error && !adding && !editingId && (
-        <p role="alert" className="animate-rise-in text-sm text-error">
+        <p role="alert" className="animate-rise-in text-sm text-error-text">
           {error}
         </p>
       )}
@@ -267,12 +286,12 @@ export function ProvidersManager({ providers }: ProvidersManagerProps) {
                   />
                 </div>
                 {error && (
-                  <p role="alert" className="animate-rise-in text-sm text-error">
+                  <p role="alert" className="animate-rise-in text-sm text-error-text">
                     {error}
                   </p>
                 )}
                 <div className="flex flex-wrap gap-2">
-                  <Button type="submit" size="sm" disabled={busy} className="min-h-11">
+                  <Button type="submit" size="sm" disabled={busy}>
                     {busy && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />}
                     Save
                   </Button>
@@ -280,7 +299,7 @@ export function ProvidersManager({ providers }: ProvidersManagerProps) {
                     type="button"
                     variant="outline"
                     size="sm"
-                    className="min-h-11"
+                   
                     onClick={() => setEditingId(null)}
                   >
                     Cancel
@@ -297,14 +316,27 @@ export function ProvidersManager({ providers }: ProvidersManagerProps) {
                 <Badge tone={provider.role === "DENTIST" ? "brand-blue" : "brand-teal"} className="shrink-0">
                   {ROLE_LABEL[provider.role] ?? provider.role}
                 </Badge>
-                <Badge tone={provider.isActive ? "success" : "neutral"} className="shrink-0">
-                  {provider.isActive ? "Active" : "Disabled"}
+                <Badge
+                  tone={!provider.isActive ? "neutral" : provider.passwordSetAt ? "success" : "warning"}
+                  className="shrink-0"
+                >
+                  {!provider.isActive ? "Disabled" : provider.passwordSetAt ? "Active" : "Invited"}
                 </Badge>
-                <div className="flex shrink-0 gap-2">
+                <div className="flex flex-wrap gap-2">
+                  {provider.isActive && !provider.passwordSetAt && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={togglingId === provider.id}
+                      onClick={() => handleResend(provider)}
+                    >
+                      Send link again
+                    </Button>
+                  )}
                   <Button
                     variant="outline"
                     size="sm"
-                    className="min-h-11"
+                   
                     onClick={() => startEdit(provider)}
                     aria-label={`Edit ${provider.name}`}
                   >
@@ -314,9 +346,9 @@ export function ProvidersManager({ providers }: ProvidersManagerProps) {
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="min-h-11"
+                    aria-label={`${provider.isActive ? "Disable" : "Enable"} ${provider.name}`}
                     disabled={togglingId === provider.id}
-                    onClick={() => handleToggle(provider)}
+                    onClick={() => (provider.isActive ? askToDisable(provider) : setActive(provider, true))}
                   >
                     {togglingId === provider.id && (
                       <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
@@ -329,6 +361,33 @@ export function ProvidersManager({ providers }: ProvidersManagerProps) {
           </li>
         ))}
       </ul>
+
+      <Modal
+        open={disabling !== null}
+        onClose={() => setDisabling(null)}
+        title={`Disable ${disabling?.provider.name ?? "this account"}?`}
+        description="They're signed out now and can't sign in again. Their records stay."
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setDisabling(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              disabled={togglingId !== null}
+              onClick={() => disabling && setActive(disabling.provider, false)}
+            >
+              Disable account
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-text-primary">
+          {disabling && disabling.visits > 0
+            ? `${disabling.visits} upcoming ${disabling.visits === 1 ? "visit is" : "visits are"} still booked with them. Move or cancel ${disabling.visits === 1 ? "it" : "them"} on the schedule.`
+            : "They have no upcoming visits."}
+        </p>
+      </Modal>
     </div>
   );
 }

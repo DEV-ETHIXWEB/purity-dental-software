@@ -10,14 +10,16 @@ import { FollowUpsCard } from "@/components/dentist/FollowUpsCard";
 import { TodaysScheduleCard } from "@/components/dentist/TodaysScheduleCard";
 import { requirePageRole } from "@/lib/auth/require-portal";
 import {
-  appointmentsForProvider,
-  todaysAppointmentsForProvider,
+  appointmentsForProviderOnDay,
+  lastCompletedVisit,
   todaysVisitBreakdown,
+  visitsAroundToday,
   weeklyVisitCounts,
 } from "@/lib/data/appointments";
 import { listFollowUps, recentlyRemindedPatientIds } from "@/lib/data/patients";
 import { clinicTimeZone } from "@/lib/data/organization";
-import { formatClinicDate, formatClinicTime } from "@/lib/datetime";
+import { isClosedVisit } from "@/lib/appointment-status";
+import { clinicHour, formatClinicDate, formatClinicTime } from "@/lib/datetime";
 
 export const metadata: Metadata = {
   title: "Dashboard",
@@ -29,10 +31,11 @@ export default async function HygienistDashboardPage() {
   const timeZone = await clinicTimeZone(session.user.organizationId);
   const { organizationId, id: providerId, name } = session.user;
 
-  const [today, weekly, allAppointments, followUps, visitBreakdown] = await Promise.all([
-    todaysAppointmentsForProvider(organizationId, providerId, timeZone),
+  const [today, weekly, recentConsultation, aroundToday, followUps, visitBreakdown] = await Promise.all([
+    appointmentsForProviderOnDay(organizationId, providerId, timeZone),
     weeklyVisitCounts(organizationId, providerId, timeZone),
-    appointmentsForProvider(organizationId, providerId),
+    lastCompletedVisit(organizationId, providerId),
+    visitsAroundToday(organizationId, providerId),
     listFollowUps(organizationId),
     todaysVisitBreakdown(organizationId, providerId, timeZone),
   ]);
@@ -40,13 +43,10 @@ export default async function HygienistDashboardPage() {
   const completedToday = today.filter((a) => a.status === "COMPLETED").length;
   const now = new Date();
   const nextUp = today
-    .filter((a) => a.startTime >= now && a.status !== "CANCELLED" && a.status !== "COMPLETED")
+    .filter((a) => a.startTime >= now && !isClosedVisit(a.status))
     .sort((a, b) => a.startTime.getTime() - b.startTime.getTime())[0];
-  const recentConsultation = allAppointments
-    .filter((a) => a.status === "COMPLETED")
-    .sort((a, b) => b.startTime.getTime() - a.startTime.getTime())[0];
 
-  const hour = now.getHours();
+  const hour = clinicHour(now, timeZone);
   const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
   const weeklyVisitTotal = weekly.reduce((sum, d) => sum + d.count, 0);
 
@@ -136,7 +136,7 @@ export default async function HygienistDashboardPage() {
           </Card>
         )}
 
-        <UpcomingCard appointments={allAppointments} basePath="/hygienist" />
+        <UpcomingCard appointments={aroundToday} basePath="/hygienist" />
       </div>
     </div>
   );

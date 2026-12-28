@@ -7,9 +7,10 @@ import { FollowUpsCard } from "@/components/dentist/FollowUpsCard";
 import { UpcomingCard } from "@/components/dentist/UpcomingCard";
 import { requirePageRole } from "@/lib/auth/require-portal";
 import {
-  appointmentsForProvider,
-  weeklyVisitCounts,
+  lastCompletedVisit,
   todaysVisitBreakdown,
+  visitsAroundToday,
+  weeklyVisitCounts,
 } from "@/lib/data/appointments";
 import { listFollowUps, recentlyRemindedPatientIds } from "@/lib/data/patients";
 import { clinicTimeZone } from "@/lib/data/organization";
@@ -25,16 +26,13 @@ export default async function DashboardPage() {
   const timeZone = await clinicTimeZone(session.user.organizationId);
   const { organizationId, id: providerId, name } = session.user;
 
-  const [visitBreakdown, weekly, allAppointments, followUps] = await Promise.all([
+  const [visitBreakdown, weekly, recentConsultation, aroundToday, followUps] = await Promise.all([
     todaysVisitBreakdown(organizationId, providerId, timeZone),
     weeklyVisitCounts(organizationId, providerId, timeZone),
-    appointmentsForProvider(organizationId, providerId),
+    lastCompletedVisit(organizationId, providerId),
+    visitsAroundToday(organizationId, providerId),
     listFollowUps(organizationId),
   ]);
-
-  const recentConsultation = allAppointments
-    .filter((a) => a.status === "COMPLETED")
-    .sort((a, b) => b.startTime.getTime() - a.startTime.getTime())[0];
 
   // Which follow-ups already had a reminder inside the cooldown, so the
   // button renders as "Reminded" instead of inviting a refused send.
@@ -87,7 +85,7 @@ export default async function DashboardPage() {
 
         <FollowUpsCard patients={followUps} remindedPatientIds={remindedPatientIds} />
 
-        <UpcomingCard appointments={allAppointments} />
+        <UpcomingCard appointments={aroundToday} />
       </div>
     </div>
   );

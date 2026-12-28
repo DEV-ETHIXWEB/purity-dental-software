@@ -1,8 +1,4 @@
-"use client";
-
-import { useMemo, useState } from "react";
 import Link from "next/link";
-import { Search } from "lucide-react";
 import {
   TableContainer,
   Table,
@@ -13,111 +9,53 @@ import {
   TableCell,
 } from "@/components/ui/Table";
 import { Avatar } from "@/components/ui/Avatar";
-import { cn } from "@/lib/cn";
-import { Input } from "@/components/ui/Input";
+import { ListSearch } from "@/components/ui/ListSearch";
+import { Pager, StatusChips } from "@/components/ui/ListFilters";
 import { PatientStatusBadge, PATIENT_STATUS_LABEL } from "@/components/dentist/PatientStatusBadge";
 import { PatientStatusMenu } from "@/components/dentist/PatientStatusMenu";
-import type { PatientStatus } from "@/generated/prisma/client";
-import type { AssignedProvider } from "@/lib/data/patients";
-import { patientFullName, patientAge } from "@/lib/patient-format";
-import type { Patient } from "@/generated/prisma/client";
-import { formatClinicDate, formatClinicDateShort } from "@/lib/datetime";
-import { useClinicTimeZone } from "@/components/shell/ClinicTimeZone";
+import type { AssignedProvider, PatientPage } from "@/lib/data/patients";
+import { patientFullName, patientAge, SEX_LABEL } from "@/lib/patient-format";
+import { formatCalendarDate, formatClinicDate, formatClinicDateShort } from "@/lib/datetime";
 
 export interface PatientsTableProps {
-  patients: Patient[];
+  list: PatientPage;
   /** Portal route prefix for patient profile links (e.g. "/hygienist"). Defaults to the Dentist portal's root. */
   basePath?: string;
-  /** Seeds the search box from the top bar's `?q=` — see `TopBar.tsx`'s search form. */
-  initialQuery?: string;
   /**
    * Who each patient is currently under, keyed by patient id. Pass it to add
-   * an "Assigned to" column — the front desk needs to know whose chair a
-   * patient belongs in, where a single clinician looking at their own list
-   * does not.
+   * an "Assigned to" column: the front desk needs to know whose chair a
+   * patient belongs in.
    */
   providers?: Map<string, AssignedProvider>;
+  timeZone: string;
 }
 
-type StatusFilter = PatientStatus | "ALL";
-
-const FILTERS: StatusFilter[] = ["ACTIVE", "COMPLETED", "INACTIVE", "ALL"];
-
-export function PatientsTable({ patients, basePath = "", initialQuery = "", providers }: PatientsTableProps) {
-  const timeZone = useClinicTimeZone();
-  const [query, setQuery] = useState(initialQuery);
-  /*
-   * Defaults to Active, so removing a patient actually removes them from the
-   * view staff live in. Completed and Archived are one click away rather than
-   * hidden — and every chip carries its count, so nobody has to wonder
-   * whether a missing patient was deleted.
-   */
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("ACTIVE");
-
-  const counts = useMemo(() => {
-    const byStatus: Record<StatusFilter, number> = {
-      ACTIVE: 0,
-      COMPLETED: 0,
-      INACTIVE: 0,
-      ALL: patients.length,
-    };
-    for (const p of patients) byStatus[p.status] += 1;
-    return byStatus;
-  }, [patients]);
-
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return patients.filter((p) => {
-      if (statusFilter !== "ALL" && p.status !== statusFilter) return false;
-      if (!q) return true;
-      return `${patientFullName(p)} ${p.email} ${p.phone}`.toLowerCase().includes(q);
-    });
-  }, [patients, query, statusFilter]);
+/** The patients list. Searching, filtering and paging happen on the server, through the address. */
+export function PatientsTable({ list, basePath = "", providers, timeZone }: PatientsTableProps) {
+  const { patients, counts, query, status, page, pageCount } = list;
+  const kind = status === "ALL" ? "" : `${PATIENT_STATUS_LABEL[status].toLowerCase()} `;
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="relative max-w-sm">
-        <Search
-          className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-secondary"
-          aria-hidden="true"
-        />
-        <Input
-          label="Search patients"
-          wrapperClassName="gap-1.5 [&>label]:sr-only"
-          className="pl-9"
-          placeholder="Search by name, email, or phone…"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <span className="sr-only" aria-live="polite">
-          {filtered.length} {filtered.length === 1 ? "patient" : "patients"} found
-        </span>
-      </div>
+      <ListSearch
+        label="Search patients"
+        placeholder="Search by name, email, or phone…"
+        query={query}
+        resultText={`${counts[status]} ${counts[status] === 1 ? "patient" : "patients"} found`}
+      />
 
-      <div role="tablist" aria-label="Filter patients by status" className="flex flex-wrap gap-1">
-        {FILTERS.map((value) => (
-          <button
-            key={value}
-            type="button"
-            role="tab"
-            aria-selected={statusFilter === value}
-            onClick={() => setStatusFilter(value)}
-            className={cn(
-              // `inline-flex` + a 44px floor on phones: these are hand-rolled
-              // tabs rather than `TabsTrigger`, so they miss that component's
-              // touch floor.
-              "inline-flex items-center justify-center rounded-[var(--radius-md)] px-3 py-1.5 text-xs font-medium transition-colors duration-200 ease-out",
-              "min-h-11 sm:min-h-0",
-              "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-blue)]",
-              statusFilter === value
-                ? "bg-surface text-text-primary shadow-card"
-                : "text-text-secondary hover:bg-surface-muted hover:text-text-primary",
-            )}
-          >
-            {value === "ALL" ? "All" : PATIENT_STATUS_LABEL[value]} ({counts[value]})
-          </button>
-        ))}
-      </div>
+      {/* Active first, so archiving someone really takes them out of the
+          everyday view. Each filter shows its count, so nobody wonders
+          whether a missing patient was deleted. */}
+      <StatusChips
+        label="Filter patients by status"
+        current={status}
+        options={(["ACTIVE", "COMPLETED", "INACTIVE", "ALL"] as const).map((value) => ({
+          value,
+          label: value === "ALL" ? "All" : PATIENT_STATUS_LABEL[value],
+          count: counts[value],
+        }))}
+      />
 
       {/* Desktop / tablet: table. Mobile: stacked cards (same data, no horizontal scroll needed for a short row). */}
       <TableContainer className="hidden sm:block">
@@ -125,7 +63,7 @@ export function PatientsTable({ patients, basePath = "", initialQuery = "", prov
           <TableHead>
             <TableRow>
               <TableHeaderCell>Patient</TableHeaderCell>
-              <TableHeaderCell>Age / Sex</TableHeaderCell>
+              <TableHeaderCell>Date of birth</TableHeaderCell>
               <TableHeaderCell>Last Visit</TableHeaderCell>
               <TableHeaderCell>Next Visit</TableHeaderCell>
               {providers && <TableHeaderCell>Assigned to</TableHeaderCell>}
@@ -136,7 +74,7 @@ export function PatientsTable({ patients, basePath = "", initialQuery = "", prov
             </TableRow>
           </TableHead>
           <TableBody>
-            {filtered.map((p) => (
+            {patients.map((p) => (
               <TableRow key={p.id}>
                 <TableCell>
                   <Link
@@ -158,7 +96,10 @@ export function PatientsTable({ patients, basePath = "", initialQuery = "", prov
                   </Link>
                 </TableCell>
                 <TableCell className="text-text-secondary">
-                  {patientAge(p)} / {p.sex === "MALE" ? "M" : p.sex === "FEMALE" ? "F" : "O"}
+                  <span className="block text-text-primary">{formatCalendarDate(new Date(p.dateOfBirth))}</span>
+                  <span className="text-xs">
+                    {patientAge(p)} yrs · {SEX_LABEL[p.sex]}
+                  </span>
                 </TableCell>
                 <TableCell className="text-text-secondary">
                   {p.lastCleaningAt
@@ -201,7 +142,7 @@ export function PatientsTable({ patients, basePath = "", initialQuery = "", prov
       </TableContainer>
 
       <ul className="flex flex-col gap-3 sm:hidden">
-        {filtered.map((p) => (
+        {patients.map((p) => (
           <li
             key={p.id}
             className="flex items-start gap-3 rounded-[var(--radius-xl)] border border-border bg-surface p-4 shadow-card"
@@ -215,11 +156,14 @@ export function PatientsTable({ patients, basePath = "", initialQuery = "", prov
             >
               <Avatar name={patientFullName(p)} src={p.photoUrl} />
               <span className="min-w-0 flex-1">
-                <span className="block truncate font-medium text-text-primary">
+                <span className="block font-medium text-text-primary [overflow-wrap:anywhere]">
                   {patientFullName(p)}
                 </span>
-                <span className="block truncate text-xs text-text-secondary">
-                  {patientAge(p)} yrs · Next: {p.nextApptAt ? formatClinicDateShort(new Date(p.nextApptAt), timeZone) : "Not scheduled"}
+                <span className="block text-xs text-text-secondary">
+                  Born {formatCalendarDate(new Date(p.dateOfBirth))} · {patientAge(p)} yrs
+                </span>
+                <span className="block text-xs text-text-secondary">
+                  Next visit: {p.nextApptAt ? formatClinicDateShort(new Date(p.nextApptAt), timeZone) : "Not scheduled"}
                 </span>
                 {providers && (
                   <span className="block truncate text-xs text-text-secondary">
@@ -240,13 +184,13 @@ export function PatientsTable({ patients, basePath = "", initialQuery = "", prov
         ))}
       </ul>
 
-      {filtered.length === 0 && (
+      {patients.length === 0 && (
         <p className="py-8 text-center text-sm text-text-secondary">
-          {query.trim()
-            ? `No ${statusFilter === "ALL" ? "" : PATIENT_STATUS_LABEL[statusFilter].toLowerCase() + " "}patients match "${query}".`
-            : `No ${statusFilter === "ALL" ? "" : PATIENT_STATUS_LABEL[statusFilter].toLowerCase() + " "}patients yet.`}
+          {query ? `No ${kind}patients match "${query}".` : `No ${kind}patients yet.`}
         </p>
       )}
+
+      <Pager page={page} pageCount={pageCount} />
     </div>
   );
 }

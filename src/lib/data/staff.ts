@@ -28,6 +28,7 @@ const STAFF_SELECT = {
   disabledAt: true,
   createdAt: true,
   permissionOverrides: true,
+  passwordSetAt: true,
 } as const;
 
 /**

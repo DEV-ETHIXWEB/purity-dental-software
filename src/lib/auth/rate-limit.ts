@@ -1,77 +1,80 @@
 import "server-only";
+import { prisma } from "@/lib/prisma";
+import { hashToken } from "@/lib/auth/tokens";
 
 /**
- * In-memory sliding-window rate limiter for the login route (brute-force
- * protection).
+ * Attempt limits for sign-in and password links.
  *
- * LIMITATION — read before deploying multi-instance: this state lives in
- * the memory of a single Node process. It works correctly for a single dev
- * server or a single-instance deployment, but a horizontally-scaled
- * production deployment (multiple Node processes/containers behind a load
- * balancer) will have a separate, independent counter per instance — an
- * attacker distributed across instances (or just unlucky round-robin
- * routing) can exceed the intended global limit. Before scaling this app
- * past one instance, replace this module's Map with a shared store (Redis
- * `INCR` + `EXPIRE`, or an equivalent atomic counter) keyed the same way.
- * There is no Redis in this project yet, so this is the pragmatic interim
- * implementation, not the final one.
+ * The counters live in Postgres, so a limit holds across every running
+ * instance and across deploys. Keys are stored hashed: the table never holds
+ * a readable list of who tried to sign in from where.
  */
 
-interface Bucket {
-  count: number;
-  windowStart: number;
+export interface RateLimitRule {
+  max: number;
+  windowMs: number;
 }
 
-const WINDOW_MS = 15 * 60 * 1000; // 15 minutes
-const MAX_ATTEMPTS = 10;
+const FIFTEEN_MINUTES = 15 * 60 * 1000;
 
-const buckets = new Map<string, Bucket>();
+export const RATE_LIMITS = {
+  /** One person mistyping their own password. */
+  loginAccountFromAddress: { max: 10, windowMs: FIFTEEN_MINUTES },
+  /** One account attacked from many addresses, real or made up. */
+  loginAccount: { max: 30, windowMs: FIFTEEN_MINUTES },
+  /** One address working through many accounts. High enough for a whole clinic behind one connection. */
+  loginAddress: { max: 100, windowMs: FIFTEEN_MINUTES },
+  resetAccount: { max: 3, windowMs: FIFTEEN_MINUTES },
+  resetAddress: { max: 20, windowMs: FIFTEEN_MINUTES },
+  /** Guesses at the current password from an open screen. */
+  changePassword: { max: 5, windowMs: FIFTEEN_MINUTES },
+  /** Guesses at the date of birth on one invitation. */
+  inviteBirthDate: { max: 5, windowMs: 24 * 60 * 60 * 1000 },
+  /** "You have a new message" emails to one patient. */
+  messageEmail: { max: 1, windowMs: 60 * 60 * 1000 },
+} as const satisfies Record<string, RateLimitRule>;
 
-// Prevent unbounded memory growth from one-off/attacker keys: opportunistic
-// sweep of expired buckets on a fraction of calls rather than a setInterval
-// (keeps this module side-effect-free at import time, which matters for
-// `next build`'s static analysis of route modules).
-let callsSinceSweep = 0;
-function maybeSweep() {
-  callsSinceSweep += 1;
-  if (callsSinceSweep < 500) return;
-  callsSinceSweep = 0;
-  const now = Date.now();
-  for (const [key, bucket] of buckets) {
-    if (now - bucket.windowStart > WINDOW_MS) buckets.delete(key);
-  }
+/**
+ * Counts one attempt against `key` and says whether it is still allowed.
+ *
+ * A single statement, so attempts arriving together can't all read the same
+ * count and slip through.
+ */
+export async function hitRateLimit(key: string, rule: RateLimitRule): Promise<boolean> {
+  const cutoff = new Date(Date.now() - rule.windowMs);
+  const now = new Date();
+  const rows = await prisma.$queryRaw<{ count: number }[]>`
+    INSERT INTO "rate_limits" ("key", "count", "windowStart")
+    VALUES (${hashToken(key)}, 1, ${now})
+    ON CONFLICT ("key") DO UPDATE SET
+      "count" = CASE WHEN "rate_limits"."windowStart" <= ${cutoff} THEN 1 ELSE "rate_limits"."count" + 1 END,
+      "windowStart" = CASE WHEN "rate_limits"."windowStart" <= ${cutoff} THEN ${now} ELSE "rate_limits"."windowStart" END
+    RETURNING "count"
+  `;
+  return (rows[0]?.count ?? 1) <= rule.max;
+}
+
+/** Forgets the attempts counted against `key`. */
+export async function clearRateLimit(key: string): Promise<void> {
+  await prisma.rateLimit.deleteMany({ where: { key: hashToken(key) } });
+}
+
+/** Takes one attempt back, for a shared key where the attempt turned out fine. */
+export async function refundRateLimit(key: string): Promise<void> {
+  await prisma.rateLimit.updateMany({
+    where: { key: hashToken(key), count: { gt: 0 } },
+    data: { count: { decrement: 1 } },
+  });
 }
 
 /**
- * Check + record an attempt for `key` (typically `${ip}:${email}` so a
- * single abusive IP can't lock out other users' accounts by hammering their
- * emails, and vice versa). Returns whether the attempt is allowed.
+ * The visitor's network address, from the proxy in front of the app.
+ *
+ * `x-forwarded-for` is a chain, and each proxy adds the address it saw to the
+ * end. Everything before that last entry was sent by the visitor and can say
+ * anything, so the last one is the only entry worth counting against.
  */
-export function checkRateLimit(key: string): {
-  allowed: boolean;
-  retryAfterMs: number;
-} {
-  maybeSweep();
-  const now = Date.now();
-  const bucket = buckets.get(key);
-
-  if (!bucket || now - bucket.windowStart > WINDOW_MS) {
-    buckets.set(key, { count: 1, windowStart: now });
-    return { allowed: true, retryAfterMs: 0 };
-  }
-
-  if (bucket.count >= MAX_ATTEMPTS) {
-    return {
-      allowed: false,
-      retryAfterMs: WINDOW_MS - (now - bucket.windowStart),
-    };
-  }
-
-  bucket.count += 1;
-  return { allowed: true, retryAfterMs: 0 };
-}
-
-/** Build the rate-limit key for a login attempt. Exported so the login action stays readable. */
-export function loginRateLimitKey(ip: string, email: string): string {
-  return `login:${ip}:${email.trim().toLowerCase()}`;
+export function clientAddress(headers: Pick<Headers, "get">): string {
+  const chain = headers.get("x-forwarded-for")?.split(",").map((part) => part.trim()).filter(Boolean);
+  return chain?.at(-1) ?? "unknown";
 }

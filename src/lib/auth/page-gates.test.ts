@@ -72,19 +72,13 @@ describe("page permission gates", () => {
     }
   });
 
-  it("no staff route still gates a permissioned action on a bare role list", () => {
-    // `requireRole` throws instead of redirecting and knows nothing about
-    // overrides. Route Handlers that serve permissioned data should use
-    // `requirePermission`; this pins the one that used to.
+  it("the invoice PDF asks for the billing permission, and gives patients only their own", () => {
     const pdf = FILES.find(({ path }) => path.endsWith("pdf/route.ts"));
 
     expect(pdf).toBeDefined();
-    expect(pdf!.source).toContain('requirePermission("billing.view")');
-    expect(pdf!.source).not.toContain("requireRole(");
-    // A refusal is a 403, not an uncaught throw (a 500), and the old
-    // Dentist/Admin-only rule still applies on top of the permission.
-    expect(pdf!.source).toContain("AuthorizationError");
-    expect(pdf!.source).toContain('"DENTIST"');
+    expect(pdf!.source).toContain('hasPermission(user, "billing.view")');
+    expect(pdf!.source).toContain("getInvoiceById(user.organizationId, invoiceId, ownPatientId)");
+    expect(pdf!.source).toContain("if (!ownPatientId)");
   });
 });
 

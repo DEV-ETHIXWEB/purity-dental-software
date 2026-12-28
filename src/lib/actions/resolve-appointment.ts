@@ -1,10 +1,15 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/auth/authorize";
 import { writeAuditLog } from "@/lib/auth/audit-log";
-import { isUnresolvedPastVisit, type AppointmentOutcome } from "@/lib/appointment-status";
+import {
+  isUnresolvedPastVisit,
+  startedOnTime,
+  type AppointmentOutcome,
+} from "@/lib/appointment-status";
+import { revalidateSchedules } from "@/lib/revalidate";
+import { reportFailure } from "@/lib/report-failure";
 
 export interface ResolveAppointmentResult {
   ok: boolean;
@@ -36,7 +41,7 @@ export async function resolveAppointment(params: {
     // not that this appointment belongs to their practice.
     const appointment = await prisma.appointment.findFirst({
       where: { id: params.appointmentId, organizationId },
-      select: { id: true, status: true, endTime: true },
+      select: { id: true, status: true, startTime: true, endTime: true, startedAt: true },
     });
     if (!appointment) return { ok: false, error: "That appointment no longer exists." };
 
@@ -48,8 +53,13 @@ export async function resolveAppointment(params: {
       where: { id: appointment.id },
       data: {
         status: params.outcome,
-        // Recorded late, so punctuality is unknown rather than assumed good.
-        completedOnTime: params.outcome === "COMPLETED" ? null : undefined,
+        ...(params.outcome === "COMPLETED"
+          ? {
+              completedAt: appointment.endTime,
+              // Null, not a guess, when nobody recorded when it started.
+              completedOnTime: startedOnTime(appointment.startTime, appointment.startedAt),
+            }
+          : {}),
       },
     });
 
@@ -62,19 +72,11 @@ export async function resolveAppointment(params: {
       metadata: { previousStatus: appointment.status },
     });
 
-    for (const path of [
-      "/schedule",
-      "/dashboard",
-      "/hygienist/schedule",
-      "/hygienist/dashboard",
-      "/receptionist/schedule",
-      "/receptionist/dashboard",
-    ]) {
-      revalidatePath(path);
-    }
+    revalidateSchedules();
 
     return { ok: true };
-  } catch {
+  } catch (error) {
+    reportFailure("resolveAppointment", error);
     return { ok: false, error: "Couldn't update this visit. Please try again." };
   }
 }

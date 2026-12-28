@@ -1,13 +1,15 @@
 import Link from "next/link";
+import { connection } from "next/server";
 import { Logo } from "@/components/ui/Logo";
-import { Button } from "@/components/ui/Button";
+import { buttonClasses } from "@/components/ui/Button";
 import { SearchIcon } from "@/components/ui/icons/purity-raster-icons";
 
-/**
- * Branded 404 — replaces Next's default unstyled not-found page for every
- * route that doesn't match (App Router picks this up automatically).
- */
-export default function NotFound() {
+/** The page for an address that doesn't exist. */
+export default async function NotFound() {
+  // Rendered per visit, like the sign-in pages: scripts on a page built ahead
+  // of time don't carry the visit's security code and would be blocked.
+  await connection();
+
   return (
     <div className="flex min-h-screen flex-col items-center justify-center gap-6 bg-background px-4 text-center">
       <Link href="/" className="rounded-[var(--radius-md)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-blue)]">
@@ -25,8 +27,8 @@ export default function NotFound() {
         </p>
       </div>
 
-      <Link href="/">
-        <Button>Back to dashboard</Button>
+      <Link href="/" className={buttonClasses()}>
+        Back to dashboard
       </Link>
     </div>
   );

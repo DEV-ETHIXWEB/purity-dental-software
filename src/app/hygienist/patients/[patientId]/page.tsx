@@ -6,8 +6,10 @@ import { PatientProfileHeader } from "@/components/dentist/PatientProfileHeader"
 import { ContactDetailsCard } from "@/components/dentist/ContactDetailsCard";
 import { BillingDetailsCard } from "@/components/dentist/BillingDetailsCard";
 import { MedicalHistorySection } from "@/components/dentist/MedicalHistorySection";
-import { TreatmentPlanTable } from "@/components/dentist/TreatmentPlanTable";
-import { PerioChartCard } from "@/components/dentist/PerioChartCard";
+import { ClinicalNotesPanel } from "@/components/dentist/ClinicalNotesPanel";
+import { LogTreatment } from "@/components/dentist/LogTreatment";
+import { PerioPanel } from "@/components/dentist/PerioPanel";
+import { TreatmentPlanPanel } from "@/components/dentist/TreatmentPlanPanel";
 import { ToothChart } from "@/components/dentist/ToothChart";
 import { PatientDocumentsPanel } from "@/components/dentist/PatientDocumentsPanel";
 import { PatientPrescriptionsPanel } from "@/components/dentist/PatientPrescriptionsPanel";
@@ -15,9 +17,7 @@ import { PatientConsentFormsPanel } from "@/components/dentist/PatientConsentFor
 import { requirePagePermission } from "@/lib/auth/require-portal";
 import { getPatientById } from "@/lib/data/patients";
 import { patientFullName } from "@/lib/patient-format";
-import { treatmentPlanForPatient, perioChartForPatient } from "@/lib/data/treatment";
-import { patientRecords } from "@/lib/data/clinical-records";
-import { clinicTimeZone } from "@/lib/data/organization";
+import { loadPatientProfile } from "@/lib/data/patient-profile";
 
 export async function generateMetadata({
   params,
@@ -37,20 +37,23 @@ export default async function HygienistPatientProfilePage({
   params,
 }: PageProps<"/hygienist/patients/[patientId]">) {
   const session = await requirePagePermission("patients.view", ["HYGIENIST", "ADMIN"]);
-  const timeZone = await clinicTimeZone(session.user.organizationId);
   const { patientId } = await params;
-  const patient = await getPatientById(session.user.organizationId, patientId);
-  if (!patient) notFound();
-
-  const [treatmentPlan, perioEntry, records] = await Promise.all([
-    treatmentPlanForPatient(session.user.organizationId, patient.id),
-    perioChartForPatient(session.user.organizationId, patient.id),
-    patientRecords(session.user.organizationId, patient.id),
-  ]);
+  const profile = await loadPatientProfile(session, patientId);
+  if (!profile) notFound();
+  const { patient, plan, perio, records, notes, fees, taxRateBps, timeZone } = profile;
 
   return (
     <div className="flex flex-col gap-6">
-      <PatientProfileHeader patient={patient} canLogTreatment />
+      <PatientProfileHeader patient={patient}
+        action={
+            <LogTreatment
+              patient={{ id: patient.id, medicalAlerts: patient.medicalAlerts, medicalReviewedAt: patient.medicalReviewedAt }}
+              patientName={patientFullName(patient)}
+              fees={fees}
+              taxRateBps={taxRateBps}
+            />
+          }
+      />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[18rem_minmax(0,1fr)] xl:grid-cols-3">
         <div className="xl:col-span-1">
@@ -70,16 +73,25 @@ export default async function HygienistPatientProfilePage({
                 <TabsList>
                   <TabsTrigger value="treatment-plan">Treatment Plan</TabsTrigger>
                   <TabsTrigger value="perio-chart">Perio Chart</TabsTrigger>
-                  <TabsTrigger value="documents">Docs &amp; Rx</TabsTrigger>
+                  <TabsTrigger value="notes">Notes</TabsTrigger>
+<TabsTrigger value="documents">Docs &amp; Rx</TabsTrigger>
                   <TabsTrigger value="tooth-chart">Tooth Chart</TabsTrigger>
                 </TabsList>
 
                 <TabsContent value="treatment-plan">
-                  <TreatmentPlanTable items={treatmentPlan} />
+                  <TreatmentPlanPanel
+                patientId={patient.id}
+                items={plan}
+                procedures={fees.map((fee) => fee.name)}
+              />
                 </TabsContent>
 
                 <TabsContent value="perio-chart">
-                  <PerioChartCard entry={perioEntry} timeZone={timeZone} />
+                  <PerioPanel patientId={patient.id} readings={perio} timeZone={timeZone} />
+                </TabsContent>
+
+                <TabsContent value="notes">
+                  <ClinicalNotesPanel patientId={patient.id} notes={notes} timeZone={timeZone} />
                 </TabsContent>
 
                 <TabsContent value="documents">
@@ -91,7 +103,7 @@ export default async function HygienistPatientProfilePage({
                 </TabsContent>
 
                 <TabsContent value="tooth-chart">
-                  <ToothChart items={treatmentPlan} />
+                  <ToothChart items={plan} />
                 </TabsContent>
               </Tabs>
             </CardContent>

@@ -1,11 +1,16 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/auth/authorize";
 import { moveAppointmentTo } from "@/lib/data/appointments";
 import { getProviderById } from "@/lib/data/providers";
 import { writeAuditLog } from "@/lib/auth/audit-log";
+import { isClosedVisit } from "@/lib/appointment-status";
+import { isPastBooking, slotTakenMessage } from "@/lib/booking";
+import { notifyPatientVisit } from "@/lib/notify";
+import { revalidateSchedules } from "@/lib/revalidate";
+import { reportFailure } from "@/lib/report-failure";
 
 export interface MoveAppointmentResult {
   ok: boolean;
@@ -21,13 +26,10 @@ export interface MoveAppointmentResult {
  * scoping a receptionist moving someone else's visit must not have. This one
  * is org-scoped instead.
  *
- * Two behavioural differences from the patient flow, both because the
- * practice is the one making the change:
- *
- *  - status is preserved. A patient moving a visit resets it to SCHEDULED so
- *    the practice re-confirms; the practice moving it *is* the confirmation.
- *  - a time in the past is allowed. Staff correct yesterday's board, and
- *    anything left open there surfaces in the "Needs attention" queue anyway.
+ * Status is preserved, unlike the patient flow: a patient moving a visit
+ * resets it to SCHEDULED so the practice re-confirms, but the practice moving
+ * it *is* the confirmation. A visit that has started, finished or been called
+ * off is history and stays where it is.
  *
  * Duration comes from the existing row rather than the caller, so dragging a
  * 90-minute crown into a new hour keeps it 90 minutes.
@@ -50,11 +52,18 @@ export async function moveAppointment(params: {
 
     const appointment = await prisma.appointment.findFirst({
       where: { id: params.appointmentId, organizationId },
-      select: { id: true, providerId: true, status: true, startTime: true, endTime: true },
+      select: {
+        id: true,
+        patientId: true,
+        providerId: true,
+        status: true,
+        startTime: true,
+        endTime: true,
+      },
     });
     if (!appointment) return { ok: false, error: "That appointment no longer exists." };
-    if (appointment.status === "CANCELLED") {
-      return { ok: false, error: "A cancelled visit can't be moved." };
+    if (isClosedVisit(appointment.status) || appointment.status === "IN_PROGRESS") {
+      return { ok: false, error: "A visit that has started or finished can't be moved." };
     }
 
     const startTime = new Date(params.startTime);
@@ -81,14 +90,20 @@ export async function moveAppointment(params: {
       return { ok: true }; // Dropped back where it started.
     }
 
+    const timeChanged = startTime.getTime() !== appointment.startTime.getTime();
+    if (timeChanged && isPastBooking(startTime)) {
+      return { ok: false, error: "That time has already passed. Choose a later one." };
+    }
+
     const moved = await moveAppointmentTo({
       organizationId,
       appointmentId: appointment.id,
+      patientId: appointment.patientId,
       providerId,
       startTime,
       endTime,
     });
-    if (!moved) return { ok: false, error: "That slot overlaps another appointment." };
+    if (!moved.ok) return { ok: false, error: slotTakenMessage(moved.conflict) };
 
     await writeAuditLog({
       organizationId,
@@ -105,19 +120,12 @@ export async function moveAppointment(params: {
       },
     });
 
-    for (const path of [
-      "/schedule",
-      "/dashboard",
-      "/hygienist/schedule",
-      "/hygienist/dashboard",
-      "/receptionist/schedule",
-      "/receptionist/dashboard",
-    ]) {
-      revalidatePath(path);
-    }
+    after(() => notifyPatientVisit(appointment.id, "moved"));
+    revalidateSchedules();
 
     return { ok: true };
-  } catch {
+  } catch (error) {
+    reportFailure("moveAppointment", error);
     return { ok: false, error: "Couldn't move that appointment. Please try again." };
   }
 }

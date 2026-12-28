@@ -9,7 +9,7 @@ import { CollectionRateRing } from "@/components/dentist/CollectionRateRing";
 import { OutstandingByAgeChart } from "@/components/dentist/OutstandingByAgeChart";
 import { RecentTransactionsList } from "@/components/dentist/RecentTransactionsList";
 import { requirePagePermission } from "@/lib/auth/require-portal";
-import { billingSummary, cashflowTrend, outstandingByAge, listInvoices } from "@/lib/data/billing";
+import { billingSummary, cashflowTrend, outstandingByAge, recentInvoices } from "@/lib/data/billing";
 import { formatCentsAsCurrency } from "@/lib/billing-format";
 import { clinicTimeZone } from "@/lib/data/organization";
 
@@ -25,13 +25,12 @@ export default async function BillingDashboardPage({ searchParams }: PageProps<"
   const { range: rangeParam } = await searchParams;
   const range: CashflowRange = rangeParam === "last12Months" ? "last12Months" : "thisYear";
 
-  const [summary, trend, byAge, invoices] = await Promise.all([
+  const [summary, trend, byAge, recent] = await Promise.all([
     billingSummary(organizationId),
     cashflowTrend(organizationId, range),
     outstandingByAge(organizationId),
-    listInvoices(organizationId),
+    recentInvoices(organizationId),
   ]);
-  const recent = invoices.slice(0, 5);
 
   return (
     <div className="flex flex-col gap-6">
@@ -42,9 +41,9 @@ export default async function BillingDashboardPage({ searchParams }: PageProps<"
         </div>
         <Link
           href="/billing/invoices"
-          className="inline-flex h-10 items-center rounded-[var(--radius-lg)] border border-border bg-transparent px-4 text-sm font-medium text-text-primary transition-colors hover:bg-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-blue)]"
+          className="inline-flex h-10 items-center justify-center self-start rounded-[var(--radius-lg)] border border-border bg-transparent px-4 text-sm font-medium text-text-primary transition-colors hover:bg-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-blue)]"
         >
-          View Invoices
+          View invoices
         </Link>
       </div>
 
@@ -52,7 +51,7 @@ export default async function BillingDashboardPage({ searchParams }: PageProps<"
         variant="badge"
         items={[
           {
-            label: "Total Revenue",
+            label: "Total Billed",
             value: formatCentsAsCurrency(summary.totalRevenue.value),
             icon: Wallet,
             iconTone: "blue",
@@ -64,13 +63,14 @@ export default async function BillingDashboardPage({ searchParams }: PageProps<"
             icon: Clock,
             iconTone: "teal",
             deltaPct: summary.outstanding.deltaPct,
+            lowerIsBetter: true,
           },
           {
             label: "Collected This Month",
-            value: formatCentsAsCurrency(summary.collected.value),
+            value: formatCentsAsCurrency(summary.collectedThisMonth.value),
             icon: CheckCircle2,
             iconTone: "teal",
-            deltaPct: summary.collected.deltaPct,
+            deltaPct: summary.collectedThisMonth.deltaPct,
           },
           {
             label: "Overdue Amount",
@@ -78,6 +78,7 @@ export default async function BillingDashboardPage({ searchParams }: PageProps<"
             icon: AlertTriangle,
             iconTone: "error",
             deltaPct: summary.overdue.deltaPct,
+            lowerIsBetter: true,
           },
         ]}
       />
@@ -88,7 +89,7 @@ export default async function BillingDashboardPage({ searchParams }: PageProps<"
             <CardTitle>Cashflow Trend</CardTitle>
             <CashflowRangeSelect value={range} />
           </CardHeader>
-          <CardContent>
+          <CardContent className="flex flex-1 flex-col justify-center">
             <CashflowTrendChart data={trend} />
           </CardContent>
         </Card>
@@ -100,7 +101,7 @@ export default async function BillingDashboardPage({ searchParams }: PageProps<"
           <CardContent className="flex flex-1 items-center justify-center">
             <CollectionRateRing
               percent={summary.collectionRate}
-              legend={{ collectedCents: summary.collected.value, outstandingCents: summary.outstanding.value }}
+              legend={{ collectedCents: summary.collectedCents, outstandingCents: summary.outstanding.value }}
             />
           </CardContent>
         </Card>

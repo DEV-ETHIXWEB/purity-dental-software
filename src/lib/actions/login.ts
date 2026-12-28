@@ -4,9 +4,17 @@ import { headers } from "next/headers";
 import { prisma } from "@/lib/prisma";
 import { verifyPassword } from "@/lib/auth/password";
 import { createSession, dashboardPathForRole } from "@/lib/auth/session";
-import { checkRateLimit, loginRateLimitKey } from "@/lib/auth/rate-limit";
+import {
+  RATE_LIMITS,
+  clearRateLimit,
+  clientAddress,
+  hitRateLimit,
+  refundRateLimit,
+} from "@/lib/auth/rate-limit";
+import { safeReturnPath } from "@/lib/auth/return-path";
 import { loginSchema } from "@/lib/validation/auth";
 import { writeAuditLog } from "@/lib/auth/audit-log";
+import { reportFailure } from "@/lib/report-failure";
 
 /**
  * Login Server Action. This is the actual security boundary — the `/login`
@@ -22,17 +30,6 @@ export type LoginResult =
   | { status: "success"; redirectTo: string }
   | { status: "error"; message: string }
   | { status: "rate_limited"; message: string };
-
-async function getClientIp(): Promise<string> {
-  const headerList = await headers();
-  // x-forwarded-for can contain a comma-separated chain; the first entry is
-  // the original client as seen by the nearest proxy. This is
-  // spoofable-by-design as raw header input (a client can send any value),
-  // so it's a rate-limit heuristic, not an identity/authorization signal.
-  const forwardedFor = headerList.get("x-forwarded-for");
-  if (forwardedFor) return forwardedFor.split(",")[0]!.trim();
-  return "unknown";
-}
 
 export async function login(formData: FormData): Promise<LoginResult> {
   const raw = {
@@ -54,19 +51,38 @@ export async function login(formData: FormData): Promise<LoginResult> {
   }
   const { email, password } = parsed.data;
 
-  const ip = await getClientIp();
-  const rateLimit = checkRateLimit(loginRateLimitKey(ip, email));
-  if (!rateLimit.allowed) {
-    return {
-      status: "rate_limited",
-      message: "Too many attempts. Please try again in a few minutes.",
-    };
-  }
-
   const GENERIC_FAILURE = "Invalid email or password.";
 
   try {
-    const user = await prisma.user.findUnique({ where: { email } });
+    const address = clientAddress(await headers());
+    const accountFromAddress = `login:${address}:${email}`;
+    const account = `login:${email}`;
+    const fromAddress = `login-address:${address}`;
+
+    // Every counter moves on every attempt, so none can be probed separately.
+    const allowed = await Promise.all([
+      hitRateLimit(accountFromAddress, RATE_LIMITS.loginAccountFromAddress),
+      hitRateLimit(account, RATE_LIMITS.loginAccount),
+      hitRateLimit(fromAddress, RATE_LIMITS.loginAddress),
+    ]);
+    if (allowed.includes(false)) {
+      return {
+        status: "rate_limited",
+        message: "Too many attempts. Please try again in 15 minutes.",
+      };
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { email },
+      select: {
+        id: true,
+        organizationId: true,
+        role: true,
+        isActive: true,
+        passwordHash: true,
+        organization: { select: { staffIdleMinutes: true } },
+      },
+    });
 
     // Always run a bcrypt compare, even when no user was found, using a
     // fixed dummy hash — this keeps response timing similar for
@@ -80,24 +96,41 @@ export async function login(formData: FormData): Promise<LoginResult> {
     );
 
     if (!user || !isValid || !user.isActive) {
+      if (user) {
+        await writeAuditLog({
+          organizationId: user.organizationId,
+          // Nobody has proved who they are yet, so there is no actor.
+          actorUserId: null,
+          action: "auth.login_failed",
+          resourceType: "User",
+          resourceId: user.id,
+          metadata: { reason: isValid ? "account disabled" : "wrong password" },
+        });
+      }
       return { status: "error", message: GENERIC_FAILURE };
     }
 
-    await createSession(user.id, { remember });
+    await createSession(user, { remember });
 
-    await writeAuditLog({
-      organizationId: user.organizationId,
-      actorUserId: user.id,
-      action: "auth.login",
-      resourceType: "User",
-      resourceId: user.id,
-    });
+    await Promise.all([
+      clearRateLimit(accountFromAddress),
+      clearRateLimit(account),
+      refundRateLimit(fromAddress),
+      writeAuditLog({
+        organizationId: user.organizationId,
+        actorUserId: user.id,
+        action: "auth.login",
+        resourceType: "User",
+        resourceId: user.id,
+      }),
+    ]);
 
     return {
       status: "success",
-      redirectTo: dashboardPathForRole(user.role),
+      redirectTo: safeReturnPath(formData.get("from")) ?? dashboardPathForRole(user.role),
     };
-  } catch {
+  } catch (error) {
+    reportFailure("login", error);
     // No live database yet (or a transient connection error) — surface a
     // clear, generic "service unavailable" rather than letting a Prisma
     // connection error or stack trace reach the client.

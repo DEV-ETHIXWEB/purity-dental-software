@@ -1,10 +1,16 @@
 "use server";
 
+import { after } from "next/server";
 import { requirePermission } from "@/lib/auth/authorize";
 import { createAppointment } from "@/lib/data/appointments";
-import { getWaitlistEntryById, removeWaitlistEntry } from "@/lib/data/waitlist";
+import { getWaitlistEntryById } from "@/lib/data/waitlist";
 import { getProviderById } from "@/lib/data/providers";
 import { writeAuditLog } from "@/lib/auth/audit-log";
+import { minutesForProcedure } from "@/lib/appointment-options";
+import { isPastBooking, slotTakenMessage } from "@/lib/booking";
+import { notifyPatientVisit } from "@/lib/notify";
+import { revalidateSchedules } from "@/lib/revalidate";
+import { reportFailure } from "@/lib/report-failure";
 
 export interface BookFromWaitlistResult {
   ok: boolean;
@@ -28,8 +34,8 @@ export interface BookFromWaitlistResult {
 export async function bookFromWaitlist(params: {
   waitlistEntryId: string;
   providerId: string;
+  /** ISO instant. The length comes from what the patient is waiting for. */
   startTime: string;
-  endTime: string;
 }): Promise<BookFromWaitlistResult> {
   try {
     const session = await requirePermission("schedule.manage");
@@ -42,21 +48,27 @@ export async function bookFromWaitlist(params: {
     if (!provider) return { ok: false, error: "That provider is not available." };
 
     const startTime = new Date(params.startTime);
-    const endTime = new Date(params.endTime);
+    if (Number.isNaN(startTime.getTime())) return { ok: false, error: "That isn't a valid time." };
+    if (isPastBooking(startTime)) {
+      return { ok: false, error: "That time has already passed. Choose a later one." };
+    }
+    const endTime = new Date(
+      startTime.getTime() + minutesForProcedure(entry.requestedProcedure) * 60_000,
+    );
 
-    const appointment = await createAppointment({
+    const booked = await createAppointment({
       organizationId: session.user.organizationId,
       patientId: entry.patientId,
       providerId: provider.id,
-      procedureType: "Open Slot Booking",
+      procedureType: entry.requestedProcedure,
       startTime,
       endTime,
+      waitlistEntryId: entry.id,
     });
-    if (!appointment) {
-      return { ok: false, error: "That provider already has an appointment at this time." };
+    if (!booked.ok) {
+      return { ok: false, error: slotTakenMessage(booked.conflict, provider.name) };
     }
-
-    await removeWaitlistEntry(session.user.organizationId, params.waitlistEntryId);
+    const appointment = booked.value;
 
     await writeAuditLog({
       organizationId: session.user.organizationId,
@@ -66,8 +78,11 @@ export async function bookFromWaitlist(params: {
       resourceId: appointment.id,
     });
 
+    after(() => notifyPatientVisit(appointment.id, "booked"));
+    revalidateSchedules();
     return { ok: true };
-  } catch {
+  } catch (error) {
+    reportFailure("bookFromWaitlist", error);
     return { ok: false, error: "Couldn't book this slot. Please try again." };
   }
 }

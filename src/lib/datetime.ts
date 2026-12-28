@@ -54,9 +54,13 @@ export function formatClinicDayLong(date: Date, timeZone: string): string {
   return date.toLocaleDateString("en-US", { ...DAY_LONG, timeZone });
 }
 
-/** "Sep 10, 1:45 PM" — message timestamps and signature stamps. */
+/**
+ * "Sep 10, 1:45 PM" — message timestamps and signature stamps. Joined here,
+ * not by the browser: Safari writes "Sep 10 at 1:45 PM", which doesn't match
+ * what the server sent, and React then throws the page away and redraws it.
+ */
 export function formatClinicDateTime(date: Date, timeZone: string): string {
-  return date.toLocaleString("en-US", { ...DATE_SHORT, ...TIME, timeZone });
+  return `${formatClinicDateShort(date, timeZone)}, ${formatClinicTime(date, timeZone)}`;
 }
 
 /** "September 2026" — calendar headers. */

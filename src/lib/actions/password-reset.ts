@@ -1,27 +1,20 @@
 "use server";
 
+import { headers } from "next/headers";
+import { after } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { generateToken, hashToken } from "@/lib/auth/tokens";
 import { hashPassword } from "@/lib/auth/password";
-import { getEnv } from "@/lib/env";
-import {
-  requestPasswordResetSchema,
-  resetPasswordSchema,
-} from "@/lib/validation/auth";
+import { createPasswordLink, findPasswordLink, needsBirthDate } from "@/lib/auth/password-links";
+import { RATE_LIMITS, clearRateLimit, clientAddress, hitRateLimit } from "@/lib/auth/rate-limit";
+import { writeAuditLog } from "@/lib/auth/audit-log";
+import { emailConfigured, sendEmail } from "@/lib/email";
+import { requestPasswordResetSchema, resetPasswordSchema } from "@/lib/validation/auth";
+import { reportFailure } from "@/lib/report-failure";
 
 /**
- * Password reset flow: request a reset link, then complete the reset with
- * the token from that link.
- *
- * Email delivery stub: this project has no transactional email provider
- * wired up yet. In development, the reset link is logged to the server
- * console so the flow is exercisable end-to-end locally. Before shipping
- * this to real users, replace the `console.log` below with a real
- * transactional email send (e.g. Postmark/SES/Resend) — that's tracked as
- * a follow-up, not done here, since it needs real provider credentials.
+ * Choosing a password: asking for a reset link, then using that link or an
+ * invitation from the practice (see `lib/auth/password-links.ts`).
  */
-
-const RESET_TOKEN_TTL_MS = 1000 * 60 * 30; // 30 minutes
 
 export type RequestPasswordResetResult =
   | { status: "success"; message: string }
@@ -33,65 +26,43 @@ export async function requestPasswordReset(
   const parsed = requestPasswordResetSchema.safeParse({
     email: String(formData.get("email") ?? ""),
   });
-
-  // Same message whether validation succeeds or the email doesn't exist —
-  // see below. A malformed email at least gets a slightly more useful
-  // message since that's a client-side typo, not an enumeration signal.
   if (!parsed.success) {
     return {
       status: "error",
       message: parsed.error.issues[0]?.message ?? "Enter a valid email address.",
     };
   }
-
-  // Always return the same generic "if an account exists" message
-  // regardless of whether the email matches a user — this is the same
-  // user-enumeration protection as the login form's generic error.
-  /*
-   * Deliberately does not claim an email was sent.
-   *
-   * There is no transactional email provider wired up (see the file header),
-   * so the link is generated and then goes nowhere. Telling someone to check
-   * an inbox that will never receive anything leaves them stuck with no next
-   * step. This keeps the account-enumeration-safe wording — it still reveals
-   * nothing about whether the address exists — while pointing at the route
-   * that does work today: staff can reset a password from Admin > Staff.
-   */
-  const GENERIC_MESSAGE =
-    "If an account exists for that email, a reset link has been created. Email delivery isn't set up yet — contact the practice and a member of staff can reset your password for you.";
+  const { email } = parsed.data;
 
   try {
-    const user = await prisma.user.findUnique({
-      where: { email: parsed.data.email },
-    });
-
-    if (user && user.isActive) {
-      const rawToken = generateToken();
-      const tokenHash = hashToken(rawToken);
-      const expiresAt = new Date(Date.now() + RESET_TOKEN_TTL_MS);
-
-      await prisma.passwordResetToken.create({
-        data: { userId: user.id, tokenHash, expiresAt },
-      });
-
-      const resetLink = `${getEnv().NEXT_PUBLIC_APP_URL}/reset-password?token=${rawToken}`;
-
-      // DEV-ONLY STUB: log instead of emailing. See file header comment —
-      // a real transactional email provider is a follow-up, not built here.
-      if (process.env.NODE_ENV !== "production") {
-        console.log(`[password-reset] Reset link for ${user.email}: ${resetLink}`);
-      } else {
-        // In production, this stub cannot deliver the link to the user at
-        // all yet. Log server-side (not to the client response) so the
-        // gap is visible in ops rather than silently failing.
-        console.error(
-          "[password-reset] No email provider configured — reset link was generated but NOT delivered to the user.",
-        );
-      }
+    // Don't send anyone to an inbox nothing will arrive in.
+    if (!emailConfigured()) {
+      return {
+        status: "success",
+        message:
+          "Reset emails aren't set up here yet. Please contact the practice: a member of staff can give you a link to choose a new password.",
+      };
     }
 
-    return { status: "success", message: GENERIC_MESSAGE };
-  } catch {
+    const address = clientAddress(await headers());
+    const allowed = await Promise.all([
+      hitRateLimit(`reset:${email}`, RATE_LIMITS.resetAccount),
+      hitRateLimit(`reset-address:${address}`, RATE_LIMITS.resetAddress),
+    ]);
+
+    // After the response, so the answer takes the same time and says the same
+    // thing whether or not the account exists or the limit was reached.
+    if (!allowed.includes(false)) {
+      after(() => emailResetLink(email));
+    }
+
+    return {
+      status: "success",
+      message:
+        "If an account exists for that email, we've sent a link to choose a new password. It works for 30 minutes.",
+    };
+  } catch (error) {
+    reportFailure("requestPasswordReset", error);
     return {
       status: "error",
       message: "Password reset is temporarily unavailable. Please try again shortly.",
@@ -99,9 +70,45 @@ export async function requestPasswordReset(
   }
 }
 
+async function emailResetLink(email: string): Promise<void> {
+  const user = await prisma.user.findUnique({
+    where: { email },
+    select: {
+      id: true,
+      isActive: true,
+      organizationId: true,
+      organization: { select: { name: true, phone: true } },
+    },
+  });
+  if (!user?.isActive) return;
+
+  const url = await createPasswordLink(user.id, "RESET");
+  await sendEmail({
+    to: email,
+    subject: "Choose a new password",
+    heading: "Choose a new password",
+    paragraphs: [
+      "Someone asked to reset the password for this account. If that was you, use the button below within 30 minutes.",
+      "If it wasn't you, ignore this email. Your password stays the same.",
+    ],
+    action: { label: "Choose a new password", url },
+    practice: user.organization,
+  });
+  await writeAuditLog({
+    organizationId: user.organizationId,
+    actorUserId: null,
+    action: "auth.password_reset_requested",
+    resourceType: "User",
+    resourceId: user.id,
+  });
+}
+
 export type ResetPasswordResult =
   | { status: "success"; message: string }
   | { status: "error"; message: string; fieldErrors?: Record<string, string> };
+
+const LINK_UNUSABLE =
+  "This link is invalid or has expired. Please ask for a new one.";
 
 export async function resetPassword(
   formData: FormData,
@@ -127,60 +134,61 @@ export async function resetPassword(
     };
   }
 
-  const tokenHash = hashToken(parsed.data.token);
-
   try {
-    const resetToken = await prisma.passwordResetToken.findUnique({
-      where: { tokenHash },
-    });
+    const link = await findPasswordLink(parsed.data.token);
+    if (!link) return { status: "error", message: LINK_UNUSABLE };
 
-    if (
-      !resetToken ||
-      resetToken.usedAt ||
-      resetToken.expiresAt.getTime() <= Date.now()
-    ) {
-      return {
-        status: "error",
-        message: "This reset link is invalid or has expired. Please request a new one.",
-      };
+    if (needsBirthDate(link)) {
+      const guesses = `invite-birth-date:${link.id}`;
+      if (!(await hitRateLimit(guesses, RATE_LIMITS.inviteBirthDate))) {
+        return {
+          status: "error",
+          message: "Too many wrong dates. Please ask the practice for a new link.",
+        };
+      }
+      const onFile = link.user.patientProfile?.dateOfBirth.toISOString().slice(0, 10);
+      if (!onFile || String(formData.get("dateOfBirth") ?? "") !== onFile) {
+        const message = "That doesn't match the date of birth the practice has on file.";
+        return { status: "error", message, fieldErrors: { dateOfBirth: message } };
+      }
+      await clearRateLimit(guesses);
     }
 
     const passwordHash = await hashPassword(parsed.data.password);
 
     // Claim the token atomically: the WHERE clause re-checks usedAt IS NULL
     // at the database level, so if two concurrent requests race for the same
-    // token, only the first `updateMany` matches a row (count === 1) — the
-    // second gets count === 0 and is rejected below. Without this, the two
-    // requests' earlier `findUnique` reads (both seeing usedAt: null before
-    // either transaction commits) would let the token be redeemed twice.
+    // token, only the first `updateMany` matches a row. Without this, both
+    // earlier reads would see an unused token and it could be redeemed twice.
     const claimed = await prisma.passwordResetToken.updateMany({
-      where: { id: resetToken.id, usedAt: null },
+      where: { id: link.id, usedAt: null },
       data: { usedAt: new Date() },
     });
-
-    if (claimed.count === 0) {
-      return {
-        status: "error",
-        message: "This reset link is invalid or has expired. Please request a new one.",
-      };
-    }
+    if (claimed.count === 0) return { status: "error", message: LINK_UNUSABLE };
 
     await prisma.$transaction([
       prisma.user.update({
-        where: { id: resetToken.userId },
-        data: { passwordHash },
+        where: { id: link.userId },
+        data: { passwordHash, passwordSetAt: new Date() },
       }),
-      // Invalidate all existing sessions for this user — a password reset
-      // should log out anyone (including an attacker) holding a stale
-      // session token.
-      prisma.session.deleteMany({ where: { userId: resetToken.userId } }),
+      // A new password signs out everyone holding an older session.
+      prisma.session.deleteMany({ where: { userId: link.userId } }),
     ]);
+
+    await writeAuditLog({
+      organizationId: link.user.organizationId,
+      actorUserId: link.userId,
+      action: link.user.passwordSetAt ? "auth.password_changed" : "auth.account_activated",
+      resourceType: "User",
+      resourceId: link.userId,
+    });
 
     return {
       status: "success",
-      message: "Your password has been reset. You can now sign in.",
+      message: "Your password is set. You can now sign in.",
     };
-  } catch {
+  } catch (error) {
+    reportFailure("resetPassword", error);
     return {
       status: "error",
       message: "Password reset is temporarily unavailable. Please try again shortly.",

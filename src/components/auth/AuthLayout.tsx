@@ -11,7 +11,8 @@ import { AuthShowcase } from "@/components/auth/AuthShowcase";
  * Right: a white surface holding whichever form the page passes in, with the
  * clinic photograph anchored bottom-right. The photo asset already fades to
  * transparent along its top/left edges, so it dissolves into the white panel
- * without needing a mask or an overlay gradient here.
+ * without needing a mask or an overlay gradient here. Its size follows the
+ * window's height, so on a short screen it stays below the form.
  */
 export function AuthLayout({ children }: { children: ReactNode }) {
   return (
@@ -27,7 +28,7 @@ export function AuthLayout({ children }: { children: ReactNode }) {
           height={1024}
           priority
           sizes="(min-width: 1024px) 50vw, 100vw"
-          className="auth-photo-in pointer-events-none absolute bottom-0 right-0 w-[62%] max-w-[680px] select-none object-contain sm:w-[70%] lg:w-[78%]"
+          className="auth-photo-in pointer-events-none absolute bottom-0 right-0 w-[min(62%,calc(75vh-13.5rem))] max-w-[680px] select-none object-contain sm:w-[min(70%,calc(75vh-13.5rem))] lg:w-[min(78%,calc(75vh-13.5rem))]"
         />
 
         <Link

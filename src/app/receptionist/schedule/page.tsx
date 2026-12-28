@@ -1,12 +1,11 @@
 import type { Metadata } from "next";
 import { PracticeScheduleBoard } from "@/components/receptionist/PracticeScheduleBoard";
 import { requirePageRole } from "@/lib/auth/require-portal";
-import { todaysPracticeAppointments } from "@/lib/data/appointments";
+import { practiceAppointmentsOnDay, unresolvedPracticeVisits } from "@/lib/data/appointments";
+import { getPracticeHours } from "@/lib/data/organization";
 import { listProviders } from "@/lib/data/providers";
-import { listPatients } from "@/lib/data/patients";
-import { practiceAppointments } from "@/lib/data/appointments";
-import { isUnresolvedPastVisit } from "@/lib/appointment-status";
-import { clinicTimeZone } from "@/lib/data/organization";
+import { clinicDayKey } from "@/lib/datetime";
+import { instantOnDay, isDayKey } from "@/lib/practice-hours";
 
 export const metadata: Metadata = {
   title: "Schedule",
@@ -15,35 +14,34 @@ export const metadata: Metadata = {
 
 export default async function ReceptionistSchedulePage({ searchParams }: PageProps<"/receptionist/schedule">) {
   const session = await requirePageRole(["RECEPTIONIST", "ADMIN"]);
-  const timeZone = await clinicTimeZone(session.user.organizationId);
   const { organizationId } = session.user;
-  const today = new Date();
+  const [hours, { day, book }] = await Promise.all([getPracticeHours(organizationId), searchParams]);
+  const todayKey = clinicDayKey(new Date(), hours.timezone);
+  const dayKey = typeof day === "string" && isDayKey(day) ? day : todayKey;
 
-  const [todaysAppointments, providers, patients, allAppointments, { book }] = await Promise.all([
-    todaysPracticeAppointments(organizationId, timeZone),
+  const [appointments, providers, unresolvedPast] = await Promise.all([
+    practiceAppointmentsOnDay(organizationId, hours.timezone, instantOnDay(dayKey, 12 * 60, hours.timezone)),
     listProviders(organizationId),
-    listPatients(organizationId),
-    practiceAppointments(organizationId),
-    searchParams,
+    unresolvedPracticeVisits(organizationId),
   ]);
-
-  // Past visits nobody ever closed out — see lib/appointment-status.ts.
-  const unresolvedPast = allAppointments.filter((a) => isUnresolvedPastVisit(a, today));
+  const booked = appointments.filter((a) => a.status !== "CANCELLED").length;
 
   return (
     <div className="flex flex-col gap-6">
       <div>
         <h1 className="text-2xl font-semibold text-text-primary">Schedule</h1>
         <p className="text-sm text-text-secondary">
-          {todaysAppointments.length} appointment{todaysAppointments.length === 1 ? "" : "s"} today across {providers.length} providers.
+          {booked} {booked === 1 ? "appointment" : "appointments"} {dayKey === todayKey ? "today" : "on this day"} across{" "}
+          {providers.length} {providers.length === 1 ? "clinician" : "clinicians"}.
         </p>
       </div>
 
       <PracticeScheduleBoard
-        date={today}
-        appointments={todaysAppointments}
+        dayKey={dayKey}
+        todayKey={todayKey}
+        appointments={appointments}
         providers={providers}
-        patients={patients}
+        hours={{ openMinutes: hours.openMinutes, closeMinutes: hours.closeMinutes }}
         unresolvedPast={unresolvedPast}
         openBookingOnMount={book === "1"}
       />

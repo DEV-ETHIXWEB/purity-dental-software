@@ -1,6 +1,7 @@
 import { Card } from "@/components/ui/Card";
 import { Badge, type BadgeTone } from "@/components/ui/Badge";
 import { RootCanalIconFilled } from "@/components/ui/icons/purity-icons";
+import { describeTooth } from "@/lib/teeth";
 import type { TreatmentPlanItem, TreatmentPlanStatus } from "@/generated/prisma/client";
 
 const STATUS_LABEL: Record<TreatmentPlanStatus, string> = {
@@ -31,9 +32,9 @@ export function TreatmentPlanCard({ item }: { item: TreatmentPlanItem }) {
         <Badge tone={STATUS_TONE[item.status]}>{STATUS_LABEL[item.status]}</Badge>
       </div>
       <p className="text-sm text-text-secondary">
-        Tooth {item.tooth} · {item.quadrant}
+        {describeTooth(item)}
       </p>
-      {item.recallInterval && (
+      {/^\d/.test(item.recallInterval ?? "") && (
         <p className="text-xs text-text-secondary">Recommended check-in: every {item.recallInterval}</p>
       )}
     </Card>

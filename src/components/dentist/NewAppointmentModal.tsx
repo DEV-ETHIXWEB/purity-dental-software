@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useMemo, useState } from "react";
+import { useId, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
@@ -8,13 +8,19 @@ import { useCan } from "@/components/auth/Permissions";
 import { useClinicTimeZone } from "@/components/shell/ClinicTimeZone";
 import { bookAppointment } from "@/lib/actions/book-appointment";
 import {
-  DEFAULT_PROCEDURE_MINUTES,
   DURATION_CHOICES,
   PROCEDURE_OPTIONS,
+  minutesForProcedure,
 } from "@/lib/appointment-options";
-import { clinicParts } from "@/lib/datetime";
+import { PatientPicker } from "@/components/dentist/PatientPicker";
+import { VISIT_NOTES_MAX } from "@/lib/booking";
+import { instantOnDay, isDayKey, parseTime } from "@/lib/practice-hours";
+import { formatClinicDate, formatClinicTime } from "@/lib/datetime";
 import { patientFullName } from "@/lib/patient-format";
-import type { Patient, User } from "@/generated/prisma/client";
+import type { PatientOption } from "@/lib/data/patients";
+import type { WaitlistEntryWithPatient } from "@/lib/data/waitlist";
+import type { Provider } from "@/lib/provider";
+import { attempt } from "@/lib/attempt";
 
 const FIELD_CLASSES =
   "h-10 w-full rounded-[var(--radius-md)] border border-border bg-surface px-2.5 text-sm text-text-primary placeholder:text-text-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-blue)]";
@@ -22,34 +28,18 @@ const FIELD_CLASSES =
 export interface NewAppointmentModalProps {
   open: boolean;
   onClose: () => void;
-  patients: Patient[];
   /** Clinicians this portal may book into. A single-entry list renders as fixed text. */
-  providers: User[];
+  providers: Provider[];
   /** Pre-selected provider — the signed-in clinician on their own schedule. */
   defaultProviderId?: string;
   /** Practice-local day the board is showing, as "YYYY-MM-DD". */
   defaultDate: string;
   /** Practice-local start time as "HH:MM", e.g. from a clicked empty slot. */
   defaultTime?: string;
-}
-
-/**
- * Wall-clock "2026-09-22T14:30" in `timeZone`, as a real instant.
- *
- * `new Date("2026-09-22T14:30")` would interpret those digits in the *viewer's*
- * zone, so a front-desk machine set to another region would book the visit at
- * the wrong moment. This measures the zone's offset at that date (so DST is
- * handled) and subtracts it.
- */
-function instantFromClinicWallClock(date: string, time: string, timeZone: string): Date | null {
-  const [y, m, d] = date.split("-").map(Number);
-  const [hh, mm] = time.split(":").map(Number);
-  if ([y, m, d, hh, mm].some((n) => !Number.isFinite(n))) return null;
-
-  const guess = new Date(Date.UTC(y, m - 1, d, hh, mm));
-  const parts = clinicParts(guess, timeZone);
-  const asRenderedUtc = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute);
-  return new Date(guess.getTime() - (asRenderedUtc - guess.getTime()));
+  /** Someone to book from the waitlist, with what they are waiting for. */
+  waiting?: WaitlistEntryWithPatient | null;
+  /** Called once the visit is saved, with a line saying so. */
+  onBooked?: (text: string) => void;
 }
 
 /**
@@ -60,23 +50,25 @@ function instantFromClinicWallClock(date: string, time: string, timeZone: string
 export function NewAppointmentModal({
   open,
   onClose,
-  patients,
   providers,
   defaultProviderId,
   defaultDate,
   defaultTime = "09:00",
+  waiting = null,
+  onBooked,
 }: NewAppointmentModalProps) {
   const can = useCan();
   const router = useRouter();
   const timeZone = useClinicTimeZone();
   const ids = useId();
 
-  const [patientId, setPatientId] = useState("");
+  const [patient, setPatient] = useState<PatientOption | null>(null);
   const [providerId, setProviderId] = useState(defaultProviderId ?? providers[0]?.id ?? "");
   const [procedureType, setProcedureType] = useState<string>(PROCEDURE_OPTIONS[0].value);
   const [date, setDate] = useState(defaultDate);
   const [time, setTime] = useState(defaultTime);
   const [minutes, setMinutes] = useState(String(PROCEDURE_OPTIONS[0].minutes));
+  const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -93,39 +85,40 @@ export function NewAppointmentModal({
     if (open) {
       setDate(defaultDate);
       setTime(defaultTime);
+      setNotes("");
       setError(null);
+      setPatient(waiting ? { ...waiting.patient, name: patientFullName(waiting.patient) } : null);
+      if (defaultProviderId) setProviderId(defaultProviderId);
+      if (waiting) handleProcedureChange(waiting.requestedProcedure);
     }
   }
 
-  const sortedPatients = useMemo(
-    () => [...patients].sort((a, b) => patientFullName(a).localeCompare(patientFullName(b))),
-    [patients],
-  );
-
   function handleProcedureChange(value: string) {
     setProcedureType(value);
-    const match = PROCEDURE_OPTIONS.find((p) => p.value === value);
-    setMinutes(String(match?.minutes ?? DEFAULT_PROCEDURE_MINUTES));
+    setMinutes(String(minutesForProcedure(value)));
   }
 
   async function handleSubmit() {
     if (busy) return;
     setError(null);
 
-    if (!patientId) return setError("Choose a patient.");
+    if (!patient) return setError("Choose a patient.");
     if (!providerId) return setError("Choose a provider.");
 
-    const startTime = instantFromClinicWallClock(date, time, timeZone);
-    if (!startTime) return setError("Choose a valid date and time.");
+    const startMinutes = parseTime(time);
+    if (!isDayKey(date) || startMinutes === null) return setError("Choose a valid date and time.");
+    const startTime = instantOnDay(date, startMinutes, timeZone);
 
     setBusy(true);
-    const result = await bookAppointment({
-      patientId,
+    const result = await attempt(bookAppointment({
+      patientId: patient.id,
       providerId,
       startTime: startTime.toISOString(),
       durationMinutes: Number(minutes),
       procedureType,
-    });
+      notes,
+      waitlistEntryId: waiting?.id,
+    }));
     setBusy(false);
 
     if (!result.ok) {
@@ -133,7 +126,9 @@ export function NewAppointmentModal({
       return;
     }
 
-    setPatientId("");
+    onBooked?.(
+      `${patient.name} booked for ${formatClinicDate(startTime, timeZone)} at ${formatClinicTime(startTime, timeZone)}.`,
+    );
     onClose();
     router.refresh();
   }
@@ -166,24 +161,7 @@ export function NewAppointmentModal({
       }
     >
       <div className="flex flex-col gap-4">
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor={`${ids}-patient`} className="text-sm font-medium text-text-primary">
-            Patient
-          </label>
-          <select
-            id={`${ids}-patient`}
-            className={FIELD_CLASSES}
-            value={patientId}
-            onChange={(e) => setPatientId(e.target.value)}
-          >
-            <option value="">Select a patient…</option>
-            {sortedPatients.map((p) => (
-              <option key={p.id} value={p.id}>
-                {patientFullName(p)}
-              </option>
-            ))}
-          </select>
-        </div>
+        <PatientPicker value={patient} onChange={setPatient} />
 
         <div className="flex flex-col gap-1.5">
           <label htmlFor={`${ids}-provider`} className="text-sm font-medium text-text-primary">
@@ -275,13 +253,25 @@ export function NewAppointmentModal({
           </div>
         </div>
 
-        <p className="text-xs text-text-secondary">
-          Times are the practice&apos;s local clock.
-        </p>
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor={`${ids}-notes`} className="text-sm font-medium text-text-primary">
+            Note for the team <span className="font-normal text-text-secondary">(optional)</span>
+          </label>
+          <textarea
+            id={`${ids}-notes`}
+            rows={2}
+            maxLength={VISIT_NOTES_MAX}
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            className="w-full rounded-[var(--radius-md)] border border-border bg-surface px-2.5 py-2 text-sm text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-blue)]"
+          />
+        </div>
 
-        <p aria-live="polite" className={error ? "text-sm text-error" : "sr-only"}>
-          {error}
-        </p>
+        {error && (
+          <p role="alert" className="text-sm text-error-text">
+            {error}
+          </p>
+        )}
       </div>
     </Modal>
   );

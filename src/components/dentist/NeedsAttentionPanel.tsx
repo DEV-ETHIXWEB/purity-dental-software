@@ -13,6 +13,7 @@ import { patientFullName } from "@/lib/patient-format";
 import { cn } from "@/lib/cn";
 import type { AppointmentOutcome } from "@/lib/appointment-status";
 import type { AppointmentWithPatient } from "@/lib/data/appointments";
+import { attempt } from "@/lib/attempt";
 
 export interface NeedsAttentionPanelProps {
   /** Past visits still sitting in an open status — see `lib/appointment-status.ts`. */
@@ -44,7 +45,7 @@ export function NeedsAttentionPanel({ appointments }: NeedsAttentionPanelProps) 
   async function resolve(appointment: AppointmentWithPatient, outcome: AppointmentOutcome) {
     if (busyId) return;
     setBusyId(appointment.id);
-    const result = await resolveAppointment({ appointmentId: appointment.id, outcome });
+    const result = await attempt(resolveAppointment({ appointmentId: appointment.id, outcome }));
     setBusyId(null);
 
     if (result.ok) {
@@ -62,22 +63,21 @@ export function NeedsAttentionPanel({ appointments }: NeedsAttentionPanelProps) 
   if (appointments.length === 0) return null;
 
   return (
-    <div className="rounded-[var(--radius-lg)] border border-[var(--color-warning)]/40 bg-warning-bg/40 p-4">
+    <div className="rounded-[var(--radius-lg)] border border-[var(--color-warning)]/40 bg-warning-bg/40 px-4 py-1.5 sm:py-4">
       <button
         type="button"
         onClick={() => setCollapsed((v) => !v)}
         aria-expanded={!collapsed}
         aria-controls={listId}
         className={cn(
-          "flex w-full items-start gap-2 rounded-[var(--radius-md)] text-left",
-          // Full-width but only ~22px tall on a phone, which is under the
-          // touch minimum; the floor pads the row without moving the label.
+          "flex w-full items-center gap-2 rounded-[var(--radius-md)] text-left",
+          // Tall enough to tap on a phone.
           "min-h-11 sm:min-h-0",
           "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-blue)]",
           !collapsed && "mb-3",
         )}
       >
-        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning-text" aria-hidden="true" />
+        <AlertTriangle className="h-4 w-4 shrink-0 text-warning-text" aria-hidden="true" />
         <div className="min-w-0 flex-1">
           <h3 className="text-sm font-semibold text-text-primary">
             Needs attention · {appointments.length}

@@ -1,110 +1,39 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { hashToken } from "./tokens";
 
-/**
- * `rate-limit.ts` keeps its bucket state in a module-level `Map`, so each
- * test re-imports the module fresh (`vi.resetModules()` + dynamic `import()`)
- * to avoid one test's attempts bleeding into another's via shared state.
- */
-async function freshRateLimit() {
-  const mod = await import("./rate-limit");
-  return mod;
-}
+/** The counting itself is one Postgres statement; here the database only answers with a count. */
+const queryRaw = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/prisma", () => ({ prisma: { $queryRaw: queryRaw } }));
 
-describe("checkRateLimit", () => {
-  beforeEach(() => {
-    vi.resetModules();
-    vi.useFakeTimers();
+import { clientAddress, hitRateLimit } from "./rate-limit";
+
+const RULE = { max: 3, windowMs: 60_000 };
+
+describe("hitRateLimit", () => {
+  beforeEach(() => queryRaw.mockReset());
+
+  it("allows attempts up to the limit and refuses the next one", async () => {
+    queryRaw.mockResolvedValueOnce([{ count: 3 }]).mockResolvedValueOnce([{ count: 4 }]);
+    expect(await hitRateLimit("login:someone@example.com", RULE)).toBe(true);
+    expect(await hitRateLimit("login:someone@example.com", RULE)).toBe(false);
   });
 
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  it("allows up to MAX_ATTEMPTS (10) requests within the window", async () => {
-    const { checkRateLimit } = await freshRateLimit();
-    const key = "test:allow-under-limit";
-    for (let i = 0; i < 10; i++) {
-      const result = checkRateLimit(key);
-      expect(result.allowed).toBe(true);
-    }
-  });
-
-  it("blocks the 11th request within the same window", async () => {
-    const { checkRateLimit } = await freshRateLimit();
-    const key = "test:block-over-limit";
-    for (let i = 0; i < 10; i++) {
-      checkRateLimit(key);
-    }
-    const eleventh = checkRateLimit(key);
-    expect(eleventh.allowed).toBe(false);
-    expect(eleventh.retryAfterMs).toBeGreaterThan(0);
-  });
-
-  it("resets after the 15-minute window passes", async () => {
-    const { checkRateLimit } = await freshRateLimit();
-    const key = "test:reset-after-window";
-    for (let i = 0; i < 10; i++) {
-      checkRateLimit(key);
-    }
-    expect(checkRateLimit(key).allowed).toBe(false);
-
-    // Advance past the 15-minute sliding window.
-    vi.advanceTimersByTime(15 * 60 * 1000 + 1);
-
-    const afterReset = checkRateLimit(key);
-    expect(afterReset.allowed).toBe(true);
-  });
-
-  it("tracks separate keys independently", async () => {
-    const { checkRateLimit } = await freshRateLimit();
-    for (let i = 0; i < 10; i++) {
-      checkRateLimit("test:key-a");
-    }
-    expect(checkRateLimit("test:key-a").allowed).toBe(false);
-    // A different key should be unaffected.
-    expect(checkRateLimit("test:key-b").allowed).toBe(true);
+  it("only stores a hash of the key", async () => {
+    queryRaw.mockResolvedValue([{ count: 1 }]);
+    await hitRateLimit("login:someone@example.com", RULE);
+    const values = queryRaw.mock.calls[0].slice(1);
+    expect(values).toContain(hashToken("login:someone@example.com"));
+    expect(JSON.stringify(values)).not.toContain("someone@example.com");
   });
 });
 
-describe("loginRateLimitKey", () => {
-  beforeEach(() => {
-    vi.resetModules();
+describe("clientAddress", () => {
+  it("uses the address the last proxy saw, not what the visitor claimed", () => {
+    const headers = new Headers({ "x-forwarded-for": "1.1.1.1, 2.2.2.2, 203.0.113.9" });
+    expect(clientAddress(headers)).toBe("203.0.113.9");
   });
 
-  it("builds a key combining ip and email", async () => {
-    const { loginRateLimitKey } = await freshRateLimit();
-    expect(loginRateLimitKey("1.2.3.4", "user@example.com")).toBe(
-      "login:1.2.3.4:user@example.com",
-    );
-  });
-
-  it("lowercases email casing consistently — same email different casing produces the same rate-limit key (regression test for the email-casing bug fixed this session)", async () => {
-    const { loginRateLimitKey } = await freshRateLimit();
-    const keyLower = loginRateLimitKey("1.2.3.4", "foo@bar.com");
-    const keyMixed = loginRateLimitKey("1.2.3.4", "Foo@Bar.COM");
-    expect(keyMixed).toBe(keyLower);
-  });
-
-  it("trims whitespace from the email before building the key", async () => {
-    const { loginRateLimitKey } = await freshRateLimit();
-    expect(loginRateLimitKey("1.2.3.4", "  user@example.com  ")).toBe(
-      "login:1.2.3.4:user@example.com",
-    );
-  });
-
-  it("would have caught the casing bug: hammering with mixed-case emails hits one shared bucket", async () => {
-    const { checkRateLimit, loginRateLimitKey } = await freshRateLimit();
-    const variants = ["foo@bar.com", "Foo@Bar.com", "FOO@BAR.COM", "fOo@bAr.CoM"];
-    // 10 attempts total, spread across differently-cased variants of the
-    // same email, should still hit the shared 10-attempt limit — if the key
-    // were case-sensitive, each variant would get its own fresh bucket and
-    // an attacker could bypass the limit by varying email casing per attempt.
-    for (let i = 0; i < 10; i++) {
-      const key = loginRateLimitKey("9.9.9.9", variants[i % variants.length]);
-      const result = checkRateLimit(key);
-      expect(result.allowed).toBe(true);
-    }
-    const eleventh = checkRateLimit(loginRateLimitKey("9.9.9.9", "FOO@bar.COM"));
-    expect(eleventh.allowed).toBe(false);
+  it("copes with no proxy at all", () => {
+    expect(clientAddress(new Headers())).toBe("unknown");
   });
 });

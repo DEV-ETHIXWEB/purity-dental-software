@@ -1,6 +1,9 @@
 import "server-only";
-import { prisma } from "@/lib/prisma";
-import type { Appointment, AppointmentStatus, Patient, Prisma, User } from "@/generated/prisma/client";
+import { prisma, type Tx } from "@/lib/prisma";
+import { SLOT_FREE_STATUSES, isClosedVisit } from "@/lib/appointment-status";
+import { PROVIDER_SELECT, type Provider } from "@/lib/provider";
+import { PATIENT_SUMMARY_SELECT, type PatientSummary } from "@/lib/patient-format";
+import type { Appointment, AppointmentStatus, User } from "@/generated/prisma/client";
 import {
   clinicDayKey,
   clinicStartOfDay,
@@ -9,55 +12,82 @@ import {
 } from "@/lib/datetime";
 
 /**
- * Real Prisma-backed appointment queries — replaces the fixed 2026-08-24
- * fixture week previously hardcoded in `src/lib/sample-data.ts`. "Today" and
- * "this week" here are the real server clock, not a frozen demo date, since
- * this is the data layer a production deploy actually runs on.
+ * Appointment queries. "Today" and "this week" are the practice's day, not the
+ * server's (see `lib/datetime.ts`).
  *
- * Every query includes the related `patient` directly rather than making
- * callers build a separate id→patient lookup map — several consumers
- * (AppointmentListItem, ScheduleDayView, ScheduleBoard's drag-and-drop) are
- * Client Components that can't make their own async Prisma call, so the
- * resolved patient has to already be on the object by the time it crosses
- * the server→client boundary.
+ * Every query brings the patient along, because the schedule components are
+ * Client Components that can't look one up themselves.
  */
 
-export type AppointmentWithPatient = Appointment & { patient: Patient };
+export type AppointmentWithPatient = Appointment & { patient: PatientSummary };
 /** Practice-wide (Receptionist) views additionally need the provider's name — every provider, not just one. */
-export type AppointmentWithPatientAndProvider = Appointment & { patient: Patient; provider: User };
+export type AppointmentWithPatientAndProvider = Appointment & {
+  patient: PatientSummary;
+  provider: Provider;
+};
 
-/*
- * "Today" and "this week" are the PRACTICE's day, not the server's. These
- * queries used the process's local midnight, so a deploy in another region
- * sliced the day at the wrong instant: a 7pm New York booking fell outside
- * "today" and the Day view reported an empty schedule while the row existed.
- * See `lib/datetime.ts`.
- */
+/** How far back a clinician's own calendar goes. Older visits are on each patient's record. */
+const HISTORY_MS = 365 * 86_400_000;
 
+/** One clinician's visits: the past year and everything ahead. */
 export async function appointmentsForProvider(
   organizationId: string,
   providerId: string,
 ): Promise<AppointmentWithPatient[]> {
   return prisma.appointment.findMany({
-    where: { organizationId, providerId },
-    include: { patient: true },
+    where: {
+      organizationId,
+      providerId,
+      startTime: { gte: new Date(Date.now() - HISTORY_MS) },
+    },
+    include: { patient: { select: PATIENT_SUMMARY_SELECT } },
     orderBy: { startTime: "asc" },
   });
 }
 
-export async function todaysAppointmentsForProvider(
+/** The clinician's most recent finished visit, for the dashboard. */
+export async function lastCompletedVisit(
   organizationId: string,
   providerId: string,
-  timeZone: string,
+): Promise<AppointmentWithPatient | null> {
+  return prisma.appointment.findFirst({
+    where: { organizationId, providerId, status: "COMPLETED" },
+    include: { patient: { select: PATIENT_SUMMARY_SELECT } },
+    orderBy: { startTime: "desc" },
+  });
+}
+
+/** Visits in the weeks around today, for the dashboard's week strip. */
+export async function visitsAroundToday(
+  organizationId: string,
+  providerId: string,
 ): Promise<AppointmentWithPatient[]> {
-  const now = new Date();
+  const now = Date.now();
   return prisma.appointment.findMany({
     where: {
       organizationId,
       providerId,
-      startTime: { gte: clinicStartOfDay(now, timeZone), lt: clinicStartOfNextDay(now, timeZone) },
+      startTime: { gte: new Date(now - 28 * 86_400_000), lt: new Date(now + 91 * 86_400_000) },
     },
-    include: { patient: true },
+    include: { patient: { select: PATIENT_SUMMARY_SELECT } },
+    orderBy: { startTime: "asc" },
+  });
+}
+
+/** One clinician's visits on the practice day containing `day` (today unless told otherwise). */
+export async function appointmentsForProviderOnDay(
+  organizationId: string,
+  providerId: string,
+  timeZone: string,
+  day: Date = new Date(),
+): Promise<AppointmentWithPatient[]> {
+  return prisma.appointment.findMany({
+    where: {
+      organizationId,
+      providerId,
+      startTime: { gte: clinicStartOfDay(day, timeZone), lt: clinicStartOfNextDay(day, timeZone) },
+    },
+    include: { patient: { select: PATIENT_SUMMARY_SELECT } },
     orderBy: { startTime: "asc" },
   });
 }
@@ -69,30 +99,36 @@ export async function appointmentsForPatient(
 ): Promise<AppointmentWithPatientAndProvider[]> {
   return prisma.appointment.findMany({
     where: { organizationId, patientId },
-    include: { patient: true, provider: true },
+    include: { patient: { select: PATIENT_SUMMARY_SELECT }, provider: { select: PROVIDER_SELECT } },
     orderBy: { startTime: "desc" },
   });
 }
 
-export async function practiceAppointments(organizationId: string): Promise<AppointmentWithPatientAndProvider[]> {
+/** Past visits nobody has closed out yet, across the practice — see `isUnresolvedPastVisit`. */
+export async function unresolvedPracticeVisits(organizationId: string): Promise<AppointmentWithPatient[]> {
   return prisma.appointment.findMany({
-    where: { organizationId },
-    include: { patient: true, provider: true },
+    where: {
+      organizationId,
+      endTime: { lt: new Date() },
+      status: { in: ["SCHEDULED", "CONFIRMED", "CHECKED_IN", "IN_PROGRESS"] },
+    },
+    include: { patient: { select: PATIENT_SUMMARY_SELECT } },
     orderBy: { startTime: "asc" },
   });
 }
 
-export async function todaysPracticeAppointments(
+/** Every clinician's visits on the practice day containing `day` (today unless told otherwise). */
+export async function practiceAppointmentsOnDay(
   organizationId: string,
   timeZone: string,
+  day: Date = new Date(),
 ): Promise<AppointmentWithPatientAndProvider[]> {
-  const now = new Date();
   return prisma.appointment.findMany({
     where: {
       organizationId,
-      startTime: { gte: clinicStartOfDay(now, timeZone), lt: clinicStartOfNextDay(now, timeZone) },
+      startTime: { gte: clinicStartOfDay(day, timeZone), lt: clinicStartOfNextDay(day, timeZone) },
     },
-    include: { patient: true, provider: true },
+    include: { patient: { select: PATIENT_SUMMARY_SELECT }, provider: { select: PROVIDER_SELECT } },
     orderBy: { startTime: "asc" },
   });
 }
@@ -100,44 +136,56 @@ export async function todaysPracticeAppointments(
 interface Slot {
   organizationId: string;
   providerId: string;
+  patientId: string;
   startTime: Date;
   endTime: Date;
 }
 
+/** Whose diary already holds something at the time that was asked for. */
+export type SlotConflict = "provider" | "patient";
+
+export type SlotResult<T> = { ok: true; value: T } | { ok: false; conflict: SlotConflict };
+
 /**
- * Runs `write` only if `slot` is free, and returns `null` if it isn't.
+ * Runs `write` only if both the clinician and the patient are free.
  *
  * The check and the write used to be separate queries, so two people booking
  * the same slot at the same moment could both see it free and both save. The
- * advisory lock makes bookings for one provider queue up behind each other
- * (other providers are unaffected), and Postgres drops it when the
- * transaction ends. Every write that puts an appointment on a provider's
- * schedule has to go through here, or it can slip past the queue.
+ * advisory locks make bookings for one clinician or one patient queue up
+ * behind each other, and Postgres drops them when the transaction ends. Every
+ * write that puts an appointment on a schedule has to go through here, or it
+ * can slip past the queue.
  *
  * Two ranges overlap iff each starts before the other ends.
  */
 async function writeIfSlotFree<T>(
   slot: Slot,
   movingAppointmentId: string | null,
-  write: (tx: Prisma.TransactionClient) => Promise<T>,
-): Promise<T | null> {
+  write: (tx: Tx) => Promise<T>,
+): Promise<SlotResult<T>> {
   return prisma.$transaction(
-    async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${slot.providerId}, 0))`;
+    async (tx): Promise<SlotResult<T>> => {
+      // Always in the same order, so two bookings can't each hold the lock the other needs.
+      for (const id of [slot.providerId, slot.patientId].sort()) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${id}, 0))`;
+      }
 
-      const conflict = await tx.appointment.findFirst({
+      const clash = await tx.appointment.findFirst({
         where: {
           organizationId: slot.organizationId,
-          providerId: slot.providerId,
-          status: { not: "CANCELLED" },
+          OR: [{ providerId: slot.providerId }, { patientId: slot.patientId }],
+          status: { notIn: SLOT_FREE_STATUSES },
           startTime: { lt: slot.endTime },
           endTime: { gt: slot.startTime },
           // An appointment being moved always overlaps its own old row.
           ...(movingAppointmentId ? { id: { not: movingAppointmentId } } : {}),
         },
-        select: { id: true },
+        select: { providerId: true },
       });
-      return conflict ? null : write(tx);
+      if (clash) {
+        return { ok: false, conflict: clash.providerId === slot.providerId ? "provider" : "patient" };
+      }
+      return { ok: true, value: await write(tx) };
     },
     // Long enough to wait out a queue on a busy morning rather than error.
     { maxWait: 5_000, timeout: 10_000 },
@@ -147,31 +195,36 @@ async function writeIfSlotFree<T>(
 /**
  * Create a real Appointment row — backs the staff New Appointment window, the
  * Schedule board's waitlist drag-and-drop and the Patient portal's booking
- * flow. Returns `null` when the provider is already booked at that time.
+ * flow. Refused when the clinician or the patient already has a visit then.
  */
 export async function createAppointment(
-  params: Slot & { patientId: string; procedureType: string },
-): Promise<AppointmentWithPatient | null> {
-  return writeIfSlotFree(params, null, (tx) =>
-    tx.appointment.create({
+  params: Slot & { procedureType: string; notes?: string; waitlistEntryId?: string },
+): Promise<SlotResult<{ id: string }>> {
+  return writeIfSlotFree(params, null, async (tx) => {
+    // Taken off the waitlist and booked together, so neither can happen alone.
+    if (params.waitlistEntryId) {
+      await tx.waitlistEntry.delete({ where: { id: params.waitlistEntryId } });
+    }
+    return tx.appointment.create({
       data: {
         organizationId: params.organizationId,
         patientId: params.patientId,
         providerId: params.providerId,
         procedureType: params.procedureType,
+        notes: params.notes,
         startTime: params.startTime,
         endTime: params.endTime,
       },
-      include: { patient: true },
-    }),
-  );
+      select: { id: true },
+    });
+  });
 }
 
-/** Move an existing appointment. False when the provider is already booked at that time. */
+/** Move an existing appointment, or put a cancelled one back. */
 export async function moveAppointmentTo(
   params: Slot & { appointmentId: string; status?: AppointmentStatus },
-): Promise<boolean> {
-  const moved = await writeIfSlotFree(params, params.appointmentId, (tx) =>
+): Promise<SlotResult<{ id: string }>> {
+  return writeIfSlotFree(params, params.appointmentId, (tx) =>
     tx.appointment.update({
       where: { id: params.appointmentId, organizationId: params.organizationId },
       data: {
@@ -179,11 +232,12 @@ export async function moveAppointmentTo(
         endTime: params.endTime,
         providerId: params.providerId,
         status: params.status,
+        // A new time earns its own reminder.
+        reminderSentAt: null,
       },
       select: { id: true },
     }),
   );
-  return moved !== null;
 }
 
 export interface TodaysVisitBreakdown {
@@ -191,13 +245,9 @@ export interface TodaysVisitBreakdown {
   newCount: number;
   returningCount: number;
   /**
-   * % of this provider's completed appointments in the last 30 days that
-   * were `completedOnTime`. There's no real check-in/arrival timestamp
-   * captured anywhere in the app yet (see the schema comment on
-   * `Appointment.completedOnTime`), so this is only as accurate as that
-   * best-effort field — a real DB aggregate, not a hardcoded UI number, but
-   * not a precise punctuality measurement either. Null when there's no
-   * completed-appointment data in the window to compute a rate from.
+   * % of this provider's completed appointments in the last 30 days where
+   * treatment started within 15 minutes of the booked time. Null when no
+   * completed visit in the window has a recorded start.
    */
   onTimePct: number | null;
 }
@@ -300,4 +350,34 @@ export async function weeklyVisitCounts(
     if (index >= 0) counts[index]++;
   }
   return labels.map((day, i) => ({ day, count: counts[i] }));
+}
+
+/** What a patient sees of their own visit. The team's note on it stays with the practice. */
+const PATIENT_VISIT_SELECT = {
+  id: true,
+  procedureType: true,
+  status: true,
+  startTime: true,
+  endTime: true,
+  provider: { select: { id: true, name: true, role: true, avatarUrl: true } },
+} as const;
+
+export type PatientVisit = Pick<
+  Appointment,
+  "id" | "procedureType" | "status" | "startTime" | "endTime"
+> & { provider: Pick<User, "id" | "name" | "role" | "avatarUrl"> };
+
+/** The signed-in patient's own visits: still to come, soonest first, and past, latest first. */
+export async function ownVisits(
+  organizationId: string,
+  patientId: string,
+): Promise<{ upcoming: PatientVisit[]; past: PatientVisit[] }> {
+  const visits = await prisma.appointment.findMany({
+    where: { organizationId, patientId },
+    select: PATIENT_VISIT_SELECT,
+    orderBy: { startTime: "desc" },
+  });
+  const now = new Date();
+  const isUpcoming = (visit: PatientVisit) => !isClosedVisit(visit.status) && visit.endTime > now;
+  return { upcoming: visits.filter(isUpcoming).reverse(), past: visits.filter((v) => !isUpcoming(v)) };
 }

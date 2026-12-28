@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/auth/authorize";
+import { reportFailure } from "@/lib/report-failure";
 
 export interface UpdateNotificationPreferencesResult {
   ok: boolean;
@@ -48,7 +49,8 @@ export async function updateNotificationPreferences(
     }
 
     return { ok: true };
-  } catch {
+  } catch (error) {
+    reportFailure("updateNotificationPreferences", error);
     return { ok: false, error: "Couldn't save your preferences. Please try again." };
   }
 }

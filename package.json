@@ -5,12 +5,16 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "vercel-build": "node scripts/migrate-on-deploy.mjs && next build",
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
+    "test:flows": "playwright test -c playwright.flows.config.ts",
+    "practice:create": "tsx --conditions=react-server scripts/create-practice.ts",
+    "db:sample": "prisma db seed",
     "postinstall": "prisma generate"
   },
   "dependencies": {
@@ -21,10 +25,12 @@
     "clsx": "^2.1.1",
     "lucide-react": "^1.33.0",
     "next": "^16.5.3",
+    "nodemailer": "^11.4.1",
     "pg": "^8.23.0",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "server-only": "^0.0.1",
+    "stripe": "^23.4.0",
     "tailwind-merge": "^3.6.0",
     "zod": "^4.6.7"
   },
@@ -34,6 +40,7 @@
     "@tailwindcss/postcss": "^4",
     "@types/bcryptjs": "^2.4.6",
     "@types/node": "^20",
+    "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
@@ -44,16 +51,15 @@
     "tailwindcss": "^4",
     "tsx": "^4.23.12",
     "typescript": "^5",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.12"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
   },
   "overrides": {
-    "cross-spawn": "^7.1.1",
-    "vite": "^8.3.7",
-    "fast-uri": "^3.1.9",
-    "js-yaml": "^4.3.2",
-    "source-map-js": "^1.2.2"
+    "@prisma/config": {
+      "effect": "^3.22.1"
+    },
+    "mysql2": "^3.27.0"
   }
 }

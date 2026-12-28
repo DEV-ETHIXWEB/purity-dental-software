@@ -52,26 +52,11 @@ describe("getEnv", () => {
     expect(env.DATABASE_URL).toBe("postgresql://user:pass@localhost:5432/db");
   });
 
-  it("SESSION_SECRET falls back to the documented dev default when unset", async () => {
+  it("treats a blank optional setting as switched off", async () => {
     process.env.DATABASE_URL = "postgresql://user:pass@localhost:5432/db";
-    delete process.env.SESSION_SECRET;
+    process.env.SMTP_URL = "  ";
     const { getEnv } = await freshEnv();
-    const env = getEnv();
-    expect(env.SESSION_SECRET).toBe("dev-only-insecure-session-secret-not-for-production-use");
-  });
-
-  it("uses an explicit SESSION_SECRET when provided (and long enough)", async () => {
-    process.env.DATABASE_URL = "postgresql://user:pass@localhost:5432/db";
-    process.env.SESSION_SECRET = "a".repeat(32);
-    const { getEnv } = await freshEnv();
-    expect(getEnv().SESSION_SECRET).toBe("a".repeat(32));
-  });
-
-  it("rejects a SESSION_SECRET shorter than 32 characters", async () => {
-    process.env.DATABASE_URL = "postgresql://user:pass@localhost:5432/db";
-    process.env.SESSION_SECRET = "too-short";
-    const { getEnv } = await freshEnv();
-    expect(() => getEnv()).toThrow(/SESSION_SECRET/);
+    expect(getEnv().SMTP_URL).toBeUndefined();
   });
 
   it("NEXT_PUBLIC_APP_URL falls back to localhost when unset", async () => {
@@ -139,5 +124,29 @@ describe("isProduction", () => {
     setEnvVar("NODE_ENV", "development");
     const { isProduction } = await freshEnv();
     expect(isProduction()).toBe(false);
+  });
+});
+
+describe("appUrl", () => {
+  beforeEach(() => {
+    process.env = { ...ORIGINAL_ENV, DATABASE_URL: "postgresql://user:pass@localhost:5432/db" };
+    delete process.env.VERCEL_PROJECT_PRODUCTION_URL;
+  });
+
+  afterEach(() => {
+    process.env = { ...ORIGINAL_ENV };
+  });
+
+  it("uses the configured address, without a trailing slash", async () => {
+    process.env.NEXT_PUBLIC_APP_URL = "https://book.example.com/";
+    const { appUrl } = await freshEnv();
+    expect(appUrl()).toBe("https://book.example.com");
+  });
+
+  it("never puts localhost in a link on Vercel", async () => {
+    delete process.env.NEXT_PUBLIC_APP_URL;
+    process.env.VERCEL_PROJECT_PRODUCTION_URL = "clinic.vercel.app";
+    const { appUrl } = await freshEnv();
+    expect(appUrl()).toBe("https://clinic.vercel.app");
   });
 });

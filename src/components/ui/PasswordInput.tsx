@@ -5,6 +5,8 @@ import { cn } from "@/lib/cn";
 export interface PasswordInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "type"> {
   label?: string;
   hint?: string;
+  /** What is wrong with what was typed. Read out with the field. */
+  error?: string;
 }
 
 /**
@@ -14,10 +16,11 @@ export interface PasswordInputProps extends Omit<InputHTMLAttributes<HTMLInputEl
  * flex column.
  */
 export const PasswordInput = forwardRef<HTMLInputElement, PasswordInputProps>(
-  ({ className, label, hint, id, ...props }, ref) => {
+  ({ className, label, hint, error, id, ...props }, ref) => {
     const generatedId = useId();
     const inputId = id ?? generatedId;
     const hintId = hint ? `${inputId}-hint` : undefined;
+    const errorId = error ? `${inputId}-error` : undefined;
     const [visible, setVisible] = useState(false);
 
     return (
@@ -32,7 +35,8 @@ export const PasswordInput = forwardRef<HTMLInputElement, PasswordInputProps>(
             ref={ref}
             id={inputId}
             type={visible ? "text" : "password"}
-            aria-describedby={hintId}
+            aria-describedby={[errorId, hintId].filter(Boolean).join(" ") || undefined}
+            aria-invalid={error ? true : undefined}
             className={cn(
               "h-10 w-full rounded-[var(--radius-md)] border border-border bg-surface px-3 pr-10 text-sm text-text-primary placeholder:text-text-secondary",
               "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-blue)]",
@@ -54,6 +58,11 @@ export const PasswordInput = forwardRef<HTMLInputElement, PasswordInputProps>(
         {hint && (
           <p id={hintId} className="text-xs text-text-secondary">
             {hint}
+          </p>
+        )}
+        {error && (
+          <p id={errorId} role="alert" className="text-xs font-medium text-error-text">
+            {error}
           </p>
         )}
       </div>

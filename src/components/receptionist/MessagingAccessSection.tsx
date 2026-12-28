@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { setMessagingAccess } from "@/lib/actions/set-messaging-access";
 import { cn } from "@/lib/cn";
 import { useCan } from "@/components/auth/Permissions";
+import { attempt } from "@/lib/attempt";
 
 export interface MessagingAccessSectionProps {
   patientId: string;
@@ -39,7 +40,7 @@ export function MessagingAccessSection({
     setAllowed(next);
     setStatus("saving");
 
-    const result = await setMessagingAccess({ patientId, allowed: next });
+    const result = await attempt(setMessagingAccess({ patientId, allowed: next }));
     if (result.ok) {
       setStatus("saved");
       router.refresh();

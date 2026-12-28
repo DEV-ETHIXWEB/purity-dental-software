@@ -1,28 +1,26 @@
 import "server-only";
 import { prisma } from "@/lib/prisma";
-import type { WaitlistEntry, Patient } from "@/generated/prisma/client";
+import { PATIENT_SUMMARY_SELECT, type PatientSummary } from "@/lib/patient-format";
+import type { WaitlistEntry } from "@/generated/prisma/client";
 
-/** "Open Time / ASAP" waitlist — Figma flow: Schedule/appointments → Waitlist drag n drop. */
+/** Patients waiting for an earlier or a first opening. Booking one removes its entry (see `createAppointment`). */
 
-export type WaitlistEntryWithPatient = WaitlistEntry & { patient: Patient };
+export type WaitlistEntryWithPatient = WaitlistEntry & { patient: PatientSummary };
+
+const WITH_PATIENT = { patient: { select: PATIENT_SUMMARY_SELECT } } as const;
 
 export async function listWaitlistEntries(organizationId: string): Promise<WaitlistEntryWithPatient[]> {
   return prisma.waitlistEntry.findMany({
     where: { organizationId },
-    include: { patient: true },
+    include: WITH_PATIENT,
     orderBy: { createdAt: "asc" },
   });
 }
 
-/** Scoped by organizationId so one tenant can never resolve another tenant's waitlist entry by guessing an id. */
+/** Scoped by organizationId so one practice can never reach another's waitlist by guessing an id. */
 export async function getWaitlistEntryById(
   organizationId: string,
   id: string,
 ): Promise<WaitlistEntryWithPatient | null> {
-  return prisma.waitlistEntry.findFirst({ where: { id, organizationId }, include: { patient: true } });
-}
-
-/** Remove a waitlist entry once it's been dropped onto an open slot and booked. */
-export async function removeWaitlistEntry(organizationId: string, id: string): Promise<void> {
-  await prisma.waitlistEntry.deleteMany({ where: { id, organizationId } });
+  return prisma.waitlistEntry.findFirst({ where: { id, organizationId }, include: WITH_PATIENT });
 }

@@ -6,11 +6,11 @@ import { InvoiceStatusBadge } from "@/components/dentist/InvoiceStatusBadge";
 import { PaymentMethodChip } from "@/components/ui/icons/payment-icons";
 import { patientFullName } from "@/lib/patient-format";
 import { formatCentsAsCurrency, invoiceNumber } from "@/lib/billing-format";
-import type { InvoiceWithDetails } from "@/lib/data/billing";
+import type { InvoiceRow } from "@/lib/data/billing";
 import { formatClinicDate } from "@/lib/datetime";
 
 export interface RecentTransactionsListProps {
-  invoices: InvoiceWithDetails[];
+  invoices: InvoiceRow[];
   /** Portal route prefix for invoice detail links (e.g. "/hygienist"). Defaults to the Dentist portal's root. */
   basePath?: string;
   /** The practice's timezone — Server Components can't read `useClinicTimeZone()`, so their parent passes it down. */
@@ -31,7 +31,10 @@ const STAGGER = ["stagger-0", "stagger-1", "stagger-2", "stagger-3", "stagger-4"
  * so nothing is swallowed by the overlay.
  */
 export function RecentTransactionsList({ invoices, basePath = "", timeZone }: RecentTransactionsListProps) {
+  if (invoices.length === 0) return <p className="text-sm text-text-secondary">No invoices yet.</p>;
   return (
+    // Drops the extras from its own width, not the window's, so the name always has room.
+    <div className="@container">
     <ul className="divide-y divide-border">
       {invoices.map((invoice, i) => (
         <li
@@ -59,18 +62,21 @@ export function RecentTransactionsList({ invoices, basePath = "", timeZone }: Re
               {invoiceNumber(invoice)} · {formatClinicDate(invoice.issuedAt, timeZone)}
             </p>
           </div>
-          <PaymentMethodChip method={invoice.paymentMethod} last4={invoice.paymentMethodLast4} className="hidden sm:inline-flex" />
-          <span className="shrink-0 text-sm font-medium tabular-nums text-text-primary">
-            {formatCentsAsCurrency(invoice.totalCents)}
+          <PaymentMethodChip method={invoice.paymentMethod} className="hidden @lg:inline-flex" />
+          <span className="flex shrink-0 flex-col items-end gap-1 @sm:flex-row @sm:items-center @sm:gap-3">
+            <span className="text-sm font-medium tabular-nums text-text-primary">
+              {formatCentsAsCurrency(invoice.totalCents)}
+            </span>
+            <InvoiceStatusBadge status={invoice.status} />
           </span>
-          <InvoiceStatusBadge status={invoice.status} className="shrink-0" />
           {/* Affordance only — the stretched link above is what navigates. */}
           <ChevronRight
-            className="hidden h-4 w-4 shrink-0 -translate-x-1 text-text-secondary opacity-0 transition-all duration-200 ease-out group-hover:translate-x-0 group-hover:opacity-100 sm:block"
+            className="hidden h-4 w-4 shrink-0 -translate-x-1 text-text-secondary opacity-0 transition-all duration-200 ease-out group-hover:translate-x-0 group-hover:opacity-100 @lg:block"
             aria-hidden="true"
           />
         </li>
       ))}
     </ul>
+    </div>
   );
 }

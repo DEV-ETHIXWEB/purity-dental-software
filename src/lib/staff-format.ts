@@ -32,4 +32,6 @@ export interface StaffMember {
   disabledAt: Date | null;
   createdAt: Date;
   permissionOverrides: unknown;
+  /** Null until they've used their invitation. */
+  passwordSetAt: Date | null;
 }

@@ -12,6 +12,7 @@ import type { ConsentForm } from "@/generated/prisma/client";
 import { formatClinicDate } from "@/lib/datetime";
 import { useClinicTimeZone } from "@/components/shell/ClinicTimeZone";
 import { useCan } from "@/components/auth/Permissions";
+import { attempt } from "@/lib/attempt";
 
 export interface PatientConsentFormsPanelProps {
   patientId: string;
@@ -52,7 +53,7 @@ export function PatientConsentFormsPanel({ patientId, forms, canManage }: Patien
     if (busy) return;
     setBusy(true);
     setError(null);
-    const result = await issueConsentForm({ patientId, title, body });
+    const result = await attempt(issueConsentForm({ patientId, title, body }));
     setBusy(false);
     if (result.ok) {
       setTitle("");

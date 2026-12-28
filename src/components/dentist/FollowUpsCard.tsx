@@ -10,11 +10,11 @@ import { useCan } from "@/components/auth/Permissions";
 import { patientFullName } from "@/lib/patient-format";
 import { sendRecallReminder } from "@/lib/actions/send-recall-reminder";
 import { RECALL_REMINDER_COOLDOWN_DAYS } from "@/lib/recall-reminder";
-import type { Patient } from "@/generated/prisma/client";
+import type { FollowUp } from "@/lib/data/patients";
 
 export interface FollowUpsCardProps {
   /** Patients needing outreach — see `listFollowUps` in src/lib/data/patients.ts. `recallStatus` doubles as the reason shown. */
-  patients: Patient[];
+  patients: FollowUp[];
   /**
    * Ids already reminded inside the cooldown, from
    * `recentlyRemindedPatientIds`. Without it the button would read "Remind"
@@ -34,12 +34,7 @@ type SendState = "idle" | "confirming" | "sending" | "sent" | "error";
 
 const STAGGER = ["stagger-0", "stagger-1", "stagger-2", "stagger-3", "stagger-4", "stagger-5"];
 
-/**
- * "Remind" sends a real message on the patient's conversation thread via
- * `sendPatientMessage` (the same action backing the Messages page) rather
- * than just flipping local UI state — a button that visibly says "Sent"
- * without actually notifying anyone would be misleading.
- */
+/** Patients due back, each with a button that really reminds them (see `sendRecallReminder`). */
 export function FollowUpsCard({ patients, remindedPatientIds = [] }: FollowUpsCardProps) {
   const [status, setStatus] = useState<Record<string, SendState>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -51,7 +46,7 @@ export function FollowUpsCard({ patients, remindedPatientIds = [] }: FollowUpsCa
     return status[patientId] ?? (alreadyReminded.has(patientId) ? "sent" : "idle");
   }
 
-  async function handleRemind(patient: Patient) {
+  async function handleRemind(patient: FollowUp) {
     const state = stateFor(patient.id);
 
     // First press arms; second press sends.
@@ -62,7 +57,11 @@ export function FollowUpsCard({ patients, remindedPatientIds = [] }: FollowUpsCa
     if (state !== "confirming") return;
 
     setStatus((prev) => ({ ...prev, [patient.id]: "sending" }));
-    const result = await sendRecallReminder(patient.id);
+    const result = await sendRecallReminder(patient.id).catch(() => ({
+      ok: false,
+      alreadySent: false,
+      error: "Couldn't send that reminder. Please try again.",
+    }));
 
     if (result.ok || result.alreadySent) {
       // A refusal because one already went out still leaves the patient
@@ -114,8 +113,8 @@ export function FollowUpsCard({ patients, remindedPatientIds = [] }: FollowUpsCa
                   className="transition-transform duration-200 ease-out group-hover/row:-translate-y-0.5 motion-reduce:group-hover/row:translate-y-0"
                 />
                 <div className="min-w-0">
-                  <p className="truncate text-sm font-medium text-text-primary">{name}</p>
-                  <p className="truncate text-xs text-text-secondary">{patient.recallStatus}</p>
+                  <p className="text-sm font-medium text-text-primary [overflow-wrap:anywhere]">{name}</p>
+                  <p className="text-xs text-text-secondary">{patient.recallStatus}</p>
                 </div>
               </div>
               <div className="flex shrink-0 flex-col items-end gap-1">
@@ -151,7 +150,7 @@ export function FollowUpsCard({ patients, remindedPatientIds = [] }: FollowUpsCa
                   </Button>
                   {state === "confirming" && (
                     <span className="text-[11px] text-text-secondary">
-                      Messages {patient.firstName} directly
+                      Goes to {patient.firstName} now
                     </span>
                   )}
                   {errors[patient.id] && (

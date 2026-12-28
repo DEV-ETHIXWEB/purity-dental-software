@@ -3,33 +3,30 @@
 import { prisma } from "@/lib/prisma";
 import { AuthorizationError, requirePermission } from "@/lib/auth/authorize";
 import { writeAuditLog } from "@/lib/auth/audit-log";
-import { patientRegistrationSchema } from "@/lib/patient-registration-schema";
+import { patientFullName } from "@/lib/patient-format";
+import { patientRegistrationSchema, type PatientRegistrationInput } from "@/lib/patient-registration-schema";
+import { reportFailure } from "@/lib/report-failure";
 
-/**
- * Register-patient Server Action — the task's demonstrated example of
- * defense-in-depth server-side authorization on a real mutation.
- *
- * `src/middleware.ts` already blocks unauthenticated requests to
- * `/receptionist/*`, and `src/app/receptionist/layout.tsx` re-verifies the
- * session server-side. NEITHER of those runs for this Server Action if it's
- * invoked directly (e.g. a crafted fetch to the action's endpoint, bypassing
- * the page entirely) — Server Actions are callable independent of which
- * page rendered the form that normally triggers them. So this function
- * independently re-derives the session and role here; it must never assume
- * "the caller already passed middleware."
- */
+/** Adds a patient to the signed-in person's own practice. Never takes the practice from the form. */
+
+/** Someone already on file who could be the same person. */
+export interface PossibleDuplicate {
+  id: string;
+  name: string;
+  dateOfBirth: Date;
+  phone: string | null;
+  archived: boolean;
+}
 
 export type RegisterPatientResult =
   | { status: "success"; patientId: string }
+  /** Nothing was saved: check these first, or send again with `confirmedNew`. */
+  | { status: "duplicate"; matches: PossibleDuplicate[] }
   | { status: "error"; message: string; fieldErrors?: Record<string, string> };
 
 export async function registerPatient(
   formData: FormData,
 ): Promise<RegisterPatientResult> {
-  // 1. Validate input shape with Zod BEFORE touching auth/DB — cheap to
-  // reject malformed input early, and avoids doing an auth check work for
-  // a request that's going to fail validation anyway. (Auth is still
-  // checked before any data is read/written — see step 2.)
   const raw = {
     firstName: String(formData.get("firstName") ?? ""),
     lastName: String(formData.get("lastName") ?? ""),
@@ -61,9 +58,6 @@ export async function registerPatient(
     };
   }
 
-  // 2. Require a signed-in RECEPTIONIST (or ADMIN) — the actual security
-  // boundary. Registering a patient is front-desk work; other portals
-  // don't get this action.
   let session;
   try {
     session = await requirePermission("patients.register");
@@ -74,18 +68,18 @@ export async function registerPatient(
     return { status: "error", message: "Something went wrong. Please try again." };
   }
 
-  // 3. Multi-tenant isolation: the new patient is created under the
-  // SIGNED-IN USER'S OWN organizationId — never a client-supplied value.
-  // If this ever accepted `organizationId` from the form/client, a
-  // receptionist at Clinic A could (accidentally or maliciously) create a
-  // patient record inside Clinic B's tenant. Deriving it exclusively from
-  // the server-verified session is what makes that impossible.
+  const { organizationId } = session.user;
   const data = parsed.data;
 
   try {
+    if (formData.get("confirmedNew") !== "true") {
+      const matches = await possibleDuplicates(organizationId, data);
+      if (matches.length > 0) return { status: "duplicate", matches };
+    }
+
     const patient = await prisma.patient.create({
       data: {
-        organizationId: session.user.organizationId,
+        organizationId,
         firstName: data.firstName,
         lastName: data.lastName,
         dateOfBirth: new Date(data.dateOfBirth),
@@ -104,7 +98,7 @@ export async function registerPatient(
     });
 
     await writeAuditLog({
-      organizationId: session.user.organizationId,
+      organizationId,
       actorUserId: session.user.id,
       action: "patient.registered",
       resourceType: "Patient",
@@ -113,12 +107,38 @@ export async function registerPatient(
     });
 
     return { status: "success", patientId: patient.id };
-  } catch {
-    // No live database yet (or a transient DB error) — never surface a raw
-    // Prisma/connection error to the client.
+  } catch (error) {
+    reportFailure("registerPatient", error);
     return {
       status: "error",
       message: "Patient registration is temporarily unavailable. Please try again shortly.",
     };
   }
+}
+
+/** Same full name, or same birthday with the first or last name also matching (a married name, a nickname). */
+async function possibleDuplicates(
+  organizationId: string,
+  data: PatientRegistrationInput,
+): Promise<PossibleDuplicate[]> {
+  const firstName = { equals: data.firstName, mode: "insensitive" as const };
+  const lastName = { equals: data.lastName, mode: "insensitive" as const };
+  const matches = await prisma.patient.findMany({
+    where: {
+      organizationId,
+      OR: [
+        { firstName, lastName },
+        { dateOfBirth: new Date(data.dateOfBirth), OR: [{ firstName }, { lastName }] },
+      ],
+    },
+    select: { id: true, firstName: true, lastName: true, dateOfBirth: true, phone: true, status: true },
+    take: 5,
+  });
+  return matches.map((patient) => ({
+    id: patient.id,
+    name: patientFullName(patient),
+    dateOfBirth: patient.dateOfBirth,
+    phone: patient.phone,
+    archived: patient.status === "INACTIVE",
+  }));
 }

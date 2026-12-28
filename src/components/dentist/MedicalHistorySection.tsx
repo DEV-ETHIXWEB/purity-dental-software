@@ -17,6 +17,7 @@ import { formatClinicDate } from "@/lib/datetime";
 import { allergyStatus } from "@/lib/medical-history";
 import { patientFullName } from "@/lib/patient-format";
 import type { Patient } from "@/generated/prisma/client";
+import { attempt } from "@/lib/attempt";
 
 function EntryList({ title, entries }: { title: string; entries: string[] }) {
   return (
@@ -71,11 +72,11 @@ export function MedicalHistorySection({ patient }: { patient: Patient }) {
     setSaving(true);
     setError(null);
     const { medicalAlerts, conditions, medications } = form.openedWith;
-    const result = await updateMedicalHistory({
+    const result = await attempt(updateMedicalHistory({
       patientId: patient.id,
       ...form.values,
       openedWith: { medicalAlerts, conditions, medications },
-    });
+    }));
     setSaving(false);
     if (result.ok) {
       setOpen(false);

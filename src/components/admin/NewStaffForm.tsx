@@ -6,7 +6,9 @@ import Link from "next/link";
 import { Card, CardContent } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
+import { InvitationNotice } from "@/components/auth/InvitationNotice";
 import { createStaffMember } from "@/lib/actions/manage-staff";
+import type { InvitationResult } from "@/lib/invitations";
 import { STAFF_ROLES, ROLE_LABELS } from "@/lib/staff-format";
 import { defaultPermissionsForRole, PERMISSIONS } from "@/lib/auth/permissions";
 import type { UserRole } from "@/generated/prisma/client";
@@ -14,26 +16,13 @@ import type { UserRole } from "@/generated/prisma/client";
 const FIELD_CLASSES =
   "h-10 w-full rounded-[var(--radius-md)] border border-border bg-surface px-3 text-sm text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-blue)]";
 
-/**
- * Suggests an initial password so an admin isn't tempted to reuse one across
- * new hires. Generated in the browser and shown once — it is handed to the
- * new user, who changes it from Settings. `crypto.getRandomValues` rather
- * than `Math.random`, which is not suitable for anything credential-shaped.
- */
-function suggestPassword(): string {
-  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
-  const bytes = new Uint32Array(16);
-  crypto.getRandomValues(bytes);
-  return Array.from(bytes, (n) => alphabet[n % alphabet.length]).join("");
-}
-
 export function NewStaffForm() {
   const router = useRouter();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [role, setRole] = useState<UserRole>("RECEPTIONIST");
-  const [password, setPassword] = useState("");
+  const [added, setAdded] = useState<{ userId: string; email: string; invitation: InvitationResult } | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -45,13 +34,30 @@ export function NewStaffForm() {
     setSaving(true);
     setError(null);
 
-    const result = await createStaffMember({ name, email, phone, role, password });
-    if (result.ok && result.userId) {
-      router.push(`/admin/staff/${result.userId}`);
-    } else {
-      setError(result.error ?? "Couldn't add this staff member.");
+    try {
+      const result = await createStaffMember({ name, email, phone, role });
+      if (result.ok && result.userId && result.invitation) {
+        setAdded({ userId: result.userId, email: email.trim().toLowerCase(), invitation: result.invitation });
+      } else {
+        setError(result.error ?? "Couldn't add this staff member.");
+      }
+    } catch {
+      setError("Couldn't add this staff member. Please try again.");
+    } finally {
       setSaving(false);
     }
+  }
+
+  if (added) {
+    return (
+      <InvitationNotice
+        invitation={added.invitation}
+        email={added.email}
+        onDone={() => router.push(`/admin/staff/${added.userId}`)}
+      >
+        <p className="text-sm text-text-secondary">{name.trim()} is on the team.</p>
+      </InvitationNotice>
+    );
   }
 
   return (
@@ -78,7 +84,7 @@ export function NewStaffForm() {
                 onChange={(e) => setEmail(e.target.value)}
                 required
                 autoComplete="off"
-                placeholder="jane.okafor@purity.dev"
+                placeholder="jane@example.com"
               />
             </label>
 
@@ -111,36 +117,9 @@ export function NewStaffForm() {
             </label>
           </div>
 
-          <label className="flex flex-col gap-1.5">
-            <span className="text-sm font-medium text-text-primary">Initial password</span>
-            <div className="flex flex-col gap-2 sm:flex-row">
-              {/*
-                * Shown in plain text rather than masked: the admin has to read
-                * it back to the new hire, and a masked box they cannot check
-                * invites typos into the one credential that account has.
-                */}
-              <Input
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-                minLength={12}
-                autoComplete="off"
-                placeholder="At least 12 characters"
-                className="flex-1 font-mono"
-              />
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setPassword(suggestPassword())}
-                className="shrink-0"
-              >
-                Generate
-              </Button>
-            </div>
-            <span className="text-xs text-text-secondary">
-              Give this to them directly — they can change it from Settings once they sign in.
-            </span>
-          </label>
+          <p className="text-sm text-text-secondary">
+            They get a link to choose their own password, so nobody else ever knows it.
+          </p>
         </CardContent>
       </Card>
 

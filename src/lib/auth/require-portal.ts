@@ -1,8 +1,16 @@
 import "server-only";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { getCurrentSession, dashboardPathForRole } from "@/lib/auth/session";
+import { safeReturnPath } from "@/lib/auth/return-path";
 import type { UserRole } from "@/generated/prisma/client";
 import { hasPermission, type PermissionKey } from "@/lib/auth/permissions";
+
+/** The sign-in page, remembering the page they were on when their session ended. */
+async function signInPath(): Promise<string> {
+  const path = safeReturnPath((await headers()).get("x-path"));
+  return path ? `/login?from=${encodeURIComponent(path)}` : "/login";
+}
 
 /**
  * Layout-level portal gate: resolves the real (DB-backed) session and
@@ -20,7 +28,7 @@ export async function requirePortalRole(allowedRole: UserRole) {
   const session = await getCurrentSession();
 
   if (!session) {
-    redirect("/login");
+    redirect(await signInPath());
   }
 
   // ADMIN has superset access to every portal (see dashboardPathForRole,
@@ -54,7 +62,7 @@ export async function requirePageRole(allowedRoles: UserRole[]) {
   const session = await getCurrentSession();
 
   if (!session) {
-    redirect("/login");
+    redirect(await signInPath());
   }
 
   if (!allowedRoles.includes(session.user.role)) {
@@ -93,7 +101,7 @@ export async function requirePagePermission(
   const session = await getCurrentSession();
 
   if (!session) {
-    redirect("/login");
+    redirect(await signInPath());
   }
 
   if (allowedRoles && !allowedRoles.includes(session.user.role)) {

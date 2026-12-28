@@ -18,6 +18,8 @@ export interface StatStripItem {
    * space.
    */
   deltaPct?: number | null;
+  /** Set when a rise is bad news, such as money overdue, so it isn't shown in green. */
+  lowerIsBetter?: boolean;
 }
 
 const TONE_TEXT: Record<NonNullable<StatStripItem["tone"]>, string> = {
@@ -27,14 +29,16 @@ const TONE_TEXT: Record<NonNullable<StatStripItem["tone"]>, string> = {
   error: "text-error-text",
 };
 
-const STAGGER = ["stagger-0", "stagger-1", "stagger-2", "stagger-3", "stagger-4", "stagger-5", "stagger-6", "stagger-7"];
-
-/** Static class lookup — Tailwind needs literal class names, not `grid-cols-${n}`. */
-const SM_COLS: Record<number, string> = {
-  1: "sm:grid-cols-1",
-  2: "sm:grid-cols-2",
-  3: "sm:grid-cols-3",
-  4: "sm:grid-cols-4",
+/**
+ * How many fit in one row, from the strip's own width rather than the window's:
+ * beside the sidebar at 1024px there is only room for 2 currency totals.
+ * Static class lookup, since Tailwind needs literal class names.
+ */
+const ROW_COLS: Record<number, string> = {
+  1: "grid-cols-1",
+  2: "grid-cols-2",
+  3: "grid-cols-1 @md:grid-cols-3",
+  4: "grid-cols-2 @4xl:grid-cols-4",
 };
 
 export interface StatStripProps {
@@ -51,77 +55,82 @@ export interface StatStripProps {
   variant?: "inline" | "badge";
 }
 
+function deltaTone(deltaPct: number, lowerIsBetter = false): string {
+  if (deltaPct === 0) return "text-text-secondary";
+  return deltaPct > 0 === !lowerIsBetter ? "text-success-text" : "text-error-text";
+}
+
 export function StatStrip({ items, className, variant = "inline" }: StatStripProps) {
   const cols = Math.min(Math.max(items.length, 1), 4);
   return (
     <div
       className={cn(
-        "grid divide-x divide-y divide-border overflow-hidden rounded-[var(--radius-xl)] border border-border bg-surface sm:divide-y-0",
-        cols >= 2 ? "grid-cols-2" : "grid-cols-1",
-        SM_COLS[cols],
+        "@container overflow-hidden rounded-[var(--radius-xl)] border border-border bg-border",
         className,
       )}
     >
-      {items.map((item, i) =>
-        variant === "badge" ? (
-          <div
-            key={item.label}
-            className={cn(
-              "animate-rise-in flex items-center gap-2.5 px-4 py-4 sm:gap-3 sm:px-5",
-              "transition-colors duration-200 ease-out hover:bg-surface-muted",
-              STAGGER[i] ?? "stagger-7",
-            )}
-          >
-            {item.icon && <IconBadge icon={item.icon} tone={item.iconTone ?? "blue"} />}
-            <div className="flex min-w-0 flex-col gap-0.5">
-              {/* Wraps rather than truncates: in the 2-up phone grid these
-                  labels ("Outstanding Balance", "Collected This Month") were
-                  clipping to "Outstanding…". Two lines is the ceiling, and
-                  every card in the row shares a grid track height anyway. */}
-              <span className="line-clamp-2 text-xs font-medium text-text-secondary">{item.label}</span>
+      {/* 1px gaps over the border colour, so the dividers are right however the cells wrap. */}
+      <div className={cn("grid gap-px", ROW_COLS[cols])}>
+        {items.map((item) =>
+          variant === "badge" ? (
+            <div
+              key={item.label}
+              className={cn(
+                "flex items-center gap-2.5 bg-surface px-4 py-4 sm:gap-3 sm:px-5",
+                "transition-colors duration-200 ease-out hover:bg-surface-muted",
+              )}
+            >
+              {item.icon && <IconBadge icon={item.icon} tone={item.iconTone ?? "blue"} />}
+              <div className="flex min-w-0 flex-col gap-0.5">
+                {/* Wraps rather than truncates: in the 2-up phone grid these
+                    labels ("Outstanding Balance", "Collected This Month") were
+                    clipping to "Outstanding…". Two lines is the ceiling, and
+                    every card in the row shares a grid track height anyway. */}
+                <span className="line-clamp-2 text-xs font-medium text-text-secondary">{item.label}</span>
+                <p
+                  className={cn(
+                    // Steps down below `sm` so a full currency figure
+                    // ("$2,308.77") still fits the 2-up grid on a phone —
+                    // at the desktop size it overflowed and clipped.
+                    "text-[18px] font-semibold leading-tight tabular-nums sm:text-[22px]",
+                    TONE_TEXT[item.tone ?? "default"],
+                  )}
+                >
+                  {item.value}
+                </p>
+                {item.deltaPct != null && (
+                  <span className={cn("text-xs font-medium", deltaTone(item.deltaPct, item.lowerIsBetter))}>
+                    {item.deltaPct === 0
+                      ? "Same as last month"
+                      : `${item.deltaPct > 0 ? "↑" : "↓"}${Math.abs(item.deltaPct)}% vs last month`}
+                  </span>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div
+              key={item.label}
+              className={cn(
+                "flex flex-col gap-1.5 bg-surface px-4 py-4 sm:px-5",
+                "transition-colors duration-200 ease-out hover:bg-surface-muted",
+              )}
+            >
+              <div className="flex items-center gap-1.5 text-xs font-medium text-text-secondary">
+                {item.icon && <item.icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+                <span className="line-clamp-2">{item.label}</span>
+              </div>
               <p
                 className={cn(
-                  // Steps down below `sm` so a full currency figure
-                  // ("$2,308.77") still fits the 2-up grid on a phone —
-                  // at the desktop size it overflowed and clipped.
-                  "text-[18px] font-semibold leading-tight tabular-nums sm:text-[22px]",
+                  "text-[21px] font-semibold leading-none tabular-nums sm:text-[26px]",
                   TONE_TEXT[item.tone ?? "default"],
                 )}
               >
                 {item.value}
               </p>
-              {item.deltaPct != null && (
-                <span className={cn("text-xs font-medium", item.deltaPct >= 0 ? "text-success-text" : "text-error-text")}>
-                  {item.deltaPct >= 0 ? "↑" : "↓"}
-                  {Math.abs(item.deltaPct)}% vs last month
-                </span>
-              )}
             </div>
-          </div>
-        ) : (
-          <div
-            key={item.label}
-            className={cn(
-              "animate-rise-in flex flex-col gap-1.5 px-4 py-4 sm:px-5",
-              "transition-colors duration-200 ease-out hover:bg-surface-muted",
-              STAGGER[i] ?? "stagger-7",
-            )}
-          >
-            <div className="flex items-center gap-1.5 text-xs font-medium text-text-secondary">
-              {item.icon && <item.icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
-              <span className="line-clamp-2">{item.label}</span>
-            </div>
-            <p
-              className={cn(
-                "text-[21px] font-semibold leading-none tabular-nums sm:text-[26px]",
-                TONE_TEXT[item.tone ?? "default"],
-              )}
-            >
-              {item.value}
-            </p>
-          </div>
-        ),
-      )}
+          ),
+        )}
+      </div>
     </div>
   );
 }

@@ -7,6 +7,7 @@ import {
   TableHeaderCell,
   TableCell,
 } from "@/components/ui/Table";
+import type { ReactNode } from "react";
 import { Badge, type BadgeTone } from "@/components/ui/Badge";
 import type { TreatmentPlanItem, TreatmentPlanStatus } from "@/generated/prisma/client";
 
@@ -17,16 +18,22 @@ const STATUS_TONE: Record<TreatmentPlanStatus, BadgeTone> = {
   DECLINED: "neutral",
 };
 
-const STATUS_LABEL: Record<TreatmentPlanStatus, string> = {
+export const PLAN_STATUS_LABEL: Record<TreatmentPlanStatus, string> = {
   PLANNED: "Planned",
   ACTIVE: "Active",
   COMPLETED: "Completed",
   DECLINED: "Declined",
 };
 
-export function TreatmentPlanTable({ items }: { items: TreatmentPlanItem[] }) {
+export interface TreatmentPlanTableProps {
+  items: TreatmentPlanItem[];
+  /** Adds a control to each row. */
+  action?: (item: TreatmentPlanItem) => ReactNode;
+}
+
+export function TreatmentPlanTable({ items, action }: TreatmentPlanTableProps) {
   if (items.length === 0) {
-    return <p className="text-sm text-text-secondary">No treatment plan items on file.</p>;
+    return <p className="text-sm text-text-secondary">Nothing in the treatment plan yet.</p>;
   }
 
   return (
@@ -48,10 +55,15 @@ export function TreatmentPlanTable({ items }: { items: TreatmentPlanItem[] }) {
         <Table>
           <TableHead>
             <TableRow>
-              <TableHeaderCell>Tooth / Quadrant</TableHeaderCell>
+              <TableHeaderCell>Tooth / Area</TableHeaderCell>
               <TableHeaderCell>Procedure</TableHeaderCell>
               <TableHeaderCell>Status</TableHeaderCell>
-              <TableHeaderCell>Recall Interval</TableHeaderCell>
+              <TableHeaderCell>Check again in</TableHeaderCell>
+              {action && (
+                <TableHeaderCell>
+                  <span className="sr-only">Actions</span>
+                </TableHeaderCell>
+              )}
             </TableRow>
           </TableHead>
           <TableBody>
@@ -63,9 +75,10 @@ export function TreatmentPlanTable({ items }: { items: TreatmentPlanItem[] }) {
                 </TableCell>
                 <TableCell className="text-text-primary">{item.procedure}</TableCell>
                 <TableCell>
-                  <Badge tone={STATUS_TONE[item.status]}>{STATUS_LABEL[item.status]}</Badge>
+                  <Badge tone={STATUS_TONE[item.status]}>{PLAN_STATUS_LABEL[item.status]}</Badge>
                 </TableCell>
-                <TableCell className="text-text-secondary">{item.recallInterval}</TableCell>
+                <TableCell className="text-text-secondary">{item.recallInterval ?? "—"}</TableCell>
+                {action && <TableCell className="text-right">{action(item)}</TableCell>}
               </TableRow>
             ))}
           </TableBody>
@@ -83,14 +96,15 @@ export function TreatmentPlanTable({ items }: { items: TreatmentPlanItem[] }) {
                 <p className="truncate text-sm font-medium text-text-primary">{item.tooth}</p>
                 <p className="truncate text-xs text-text-secondary">{item.quadrant}</p>
               </div>
-              <Badge tone={STATUS_TONE[item.status]} className="shrink-0">
-                {STATUS_LABEL[item.status]}
-              </Badge>
+              <div className="flex shrink-0 items-center gap-1">
+                <Badge tone={STATUS_TONE[item.status]}>{PLAN_STATUS_LABEL[item.status]}</Badge>
+                {action?.(item)}
+              </div>
             </div>
             <p className="mt-2 text-sm text-text-primary">{item.procedure}</p>
-            <p className="mt-0.5 text-xs text-text-secondary">
-              Recall: {item.recallInterval}
-            </p>
+            {item.recallInterval && (
+              <p className="mt-0.5 text-xs text-text-secondary">Check again in {item.recallInterval}</p>
+            )}
           </li>
         ))}
       </ul>

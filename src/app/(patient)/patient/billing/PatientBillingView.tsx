@@ -2,27 +2,27 @@
 
 import { useState, type ComponentType } from "react";
 import Link from "next/link";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
-import { Badge } from "@/components/ui/Badge";
+import { Card, CardContent } from "@/components/ui/Card";
 import {
   BillingIconFilled,
   DocumentIconFilled,
   CreditCardIconFilled,
   DollarIconFilled,
-  ChatIconFilled,
   ToothIconFilled,
   type PurityIconProps,
 } from "@/components/ui/icons/purity-icons";
-import { InsuranceIcon, HeadsetIcon } from "@/components/ui/icons/purity-raster-icons";
+import { InsuranceIcon } from "@/components/ui/icons/purity-raster-icons";
 import { InvoiceCard } from "@/components/patient/InvoiceCard";
+import type { PracticeContact } from "@/components/patient/ContactButtons";
 import { EmptyState } from "@/components/patient/EmptyState";
+import { HelpCard } from "@/components/patient/HelpCard";
 import { PayBalanceModal } from "@/components/patient/PayBalanceModal";
 import { BillingOverviewCard } from "@/components/patient/BillingOverviewCard";
 import { formatShortDate } from "@/components/patient/formatters";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/cn";
 import { formatCentsAsCurrency, invoiceNumber } from "@/lib/billing-format";
-import type { InvoiceWithDetails, PatientBillingOverview } from "@/lib/data/billing";
+import type { PatientInvoice, PatientBillingOverview } from "@/lib/data/billing";
 import { useClinicTimeZone } from "@/components/shell/ClinicTimeZone";
 
 const TILE_CLASSES =
@@ -36,37 +36,42 @@ function TileLabel({ children }: { children: string }) {
 }
 
 export interface PatientBillingViewProps {
-  /** The practice number, so "Pay balance" can offer a way to actually pay. */
-  practicePhone?: string | null;
-  initialInvoices: InvoiceWithDetails[];
+  invoices: PatientInvoice[];
+  /** Whether the practice takes payments online. */
+  canPayOnline: boolean;
+  contact: PracticeContact;
   overview: PatientBillingOverview;
 }
 
-/**
- * Patient Bills screen: what's owed and what insurance covers up top, then
- * shortcuts, then the invoices themselves split into outstanding vs. paid.
- *
- * Every shortcut resolves to something on this page or to a real modal —
- * none of them are placeholders for screens that don't exist. "Make
- * payment" is disabled outright when there's nothing payable rather than
- * opening an empty modal.
- */
-export function PatientBillingView({ initialInvoices, overview, practicePhone }: PatientBillingViewProps) {
-  const timeZone = useClinicTimeZone();
-  const [payTarget, setPayTarget] = useState<InvoiceWithDetails | null>(null);
+/** Opens the PDF, which is the receipt once a bill is paid. */
+function PdfLink({ invoice, label }: { invoice: PatientInvoice; label: string }) {
+  return (
+    <a
+      href={`/api/invoices/${invoice.id}/pdf`}
+      aria-label={`${label} ${invoiceNumber(invoice)} as a PDF`}
+      className="touch-link rounded-[var(--radius-sm)] px-1 text-sm font-medium text-[var(--color-brand-blue-text)] hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-blue)]"
+    >
+      {label}
+    </a>
+  );
+}
 
-  const outstanding = initialInvoices.filter(
+export function PatientBillingView({ invoices, canPayOnline, contact, overview }: PatientBillingViewProps) {
+  const timeZone = useClinicTimeZone();
+  const [payTarget, setPayTarget] = useState<PatientInvoice | null>(null);
+
+  const outstanding = invoices.filter(
     (i) => i.status === "PENDING" || i.status === "OVERDUE",
   );
-  const settled = initialInvoices.filter((i) => i.status === "PAID");
+  const settled = invoices.filter((i) => i.status === "PAID");
 
-  // Oldest unpaid invoice — the one "Make payment" should act on.
+  // The one due first.
   const nextPayable = [...outstanding].sort((a, b) => a.dueAt.getTime() - b.dueAt.getTime())[0];
 
   const tiles: { label: string; Icon: ComponentType<PurityIconProps>; href?: string; onClick?: () => void; disabled?: boolean }[] = [
-    { label: "View invoices", Icon: DocumentIconFilled, href: "#invoices" },
+    { label: "My bills", Icon: DocumentIconFilled, href: "#invoices" },
     {
-      label: "Make payment",
+      label: canPayOnline ? "Pay a bill" : "How to pay",
       Icon: CreditCardIconFilled,
       onClick: () => nextPayable && setPayTarget(nextPayable),
       disabled: !nextPayable,
@@ -109,7 +114,7 @@ export function PatientBillingView({ initialInvoices, overview, practicePhone }:
 
       <section id="invoices" aria-labelledby="invoices-heading" className="animate-rise-in stagger-3 scroll-mt-4">
         <h2 id="invoices-heading" className="text-[15px] font-semibold tracking-tight text-text-primary">
-          Your invoices
+          Bills to pay
         </h2>
         <div className="mt-3">
           {outstanding.length > 0 ? (
@@ -119,9 +124,12 @@ export function PatientBillingView({ initialInvoices, overview, practicePhone }:
                   key={invoice.id}
                   invoice={invoice}
                   action={
-                    <Button size="sm" className="min-h-11" onClick={() => setPayTarget(invoice)}>
-                      Pay balance
-                    </Button>
+                    <>
+                      <Button size="sm" className="min-h-11" onClick={() => setPayTarget(invoice)}>
+                        {canPayOnline ? "Pay this bill" : "How to pay"}
+                      </Button>
+                      <PdfLink invoice={invoice} label="Download" />
+                    </>
                   }
                 />
               ))}
@@ -129,11 +137,11 @@ export function PatientBillingView({ initialInvoices, overview, practicePhone }:
           ) : (
             <EmptyState
               icon={BillingIconFilled}
-              title={initialInvoices.length === 0 ? "No bills yet" : "Nothing outstanding"}
+              title={invoices.length === 0 ? "No bills yet" : "Nothing to pay"}
               description={
-                initialInvoices.length === 0
-                  ? "Invoices from your visits will show up here."
-                  : "Every invoice on your account is settled."
+                invoices.length === 0
+                  ? "Bills from your visits will show up here."
+                  : "Every bill on your account is paid."
               }
             />
           )}
@@ -159,18 +167,17 @@ export function PatientBillingView({ initialInvoices, overview, practicePhone }:
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium text-text-primary">
                         {invoice.lineItems[0]?.description ?? "Treatment"}
+                        {invoice.lineItems.length > 1 && ` and ${invoice.lineItems.length - 1} more`}
                       </p>
                       <p className="truncate text-xs text-text-secondary">
-                        {invoiceNumber(invoice)} • {formatShortDate(invoice.issuedAt, timeZone)}
+                        {invoiceNumber(invoice)} • Paid {formatShortDate(invoice.paidAt ?? invoice.issuedAt, timeZone)}
                       </p>
                     </div>
                     <div className="shrink-0 text-right">
                       <p className="text-sm font-semibold text-text-primary">
                         {formatCentsAsCurrency(invoice.totalCents)}
                       </p>
-                      <Badge tone="success" className="mt-0.5">
-                        Paid
-                      </Badge>
+                      <PdfLink invoice={invoice} label="Receipt" />
                     </div>
                   </li>
                 ))}
@@ -223,37 +230,23 @@ export function PatientBillingView({ initialInvoices, overview, practicePhone }:
               <EmptyState
                 icon={InsuranceIcon}
                 title="No insurance on file"
-                description="Add your plan details and we'll track your annual benefit here."
+                description="Bring your insurance card to your next visit and we'll add it."
               />
             )}
           </CardContent>
         </Card>
       </section>
 
-      <Card className="animate-rise-in stagger-6 transition-shadow duration-300 ease-out hover:shadow-card-hover">
-        <CardHeader className="justify-start gap-3">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface-muted">
-            <HeadsetIcon className="h-5 w-5" aria-hidden="true" />
-          </span>
-          <CardTitle>Need help with billing?</CardTitle>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-3">
-          <p className="text-sm text-text-secondary">
-            Our team is here to help you with any questions about an invoice or your coverage.
-          </p>
-          <Link
-            href="/patient/messages"
-            className="cta-gradient-slide inline-flex min-h-11 items-center justify-center gap-2 self-start rounded-[var(--radius-lg)] px-4 text-sm font-medium text-white shadow-card transition-transform duration-200 ease-out active:scale-[0.97] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-blue)] motion-reduce:active:scale-100"
-          >
-            <ChatIconFilled className="h-4 w-4" aria-hidden="true" />
-            Message us
-          </Link>
-        </CardContent>
-      </Card>
+      <HelpCard
+        title="Need help with billing?"
+        text="We can answer questions about a bill or your insurance."
+        contact={contact}
+      />
 
       <PayBalanceModal
         invoice={payTarget}
-        phone={practicePhone}
+        canPayOnline={canPayOnline}
+        contact={contact}
         onClose={() => setPayTarget(null)}
       />
     </>

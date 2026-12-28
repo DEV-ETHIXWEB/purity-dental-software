@@ -17,6 +17,7 @@ function makeSession(overrides: Partial<CurrentSession["user"]> = {}): CurrentSe
   return {
     sessionId: "sess_1",
     expiresAt: new Date(Date.now() + 1000 * 60 * 60),
+    idleMinutes: 15,
     user: {
       id: "user_1",
       organizationId: "org_1",

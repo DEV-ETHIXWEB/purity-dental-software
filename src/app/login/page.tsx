@@ -16,15 +16,16 @@ export const metadata: Metadata = {
  * redirect straight to that user's portal rather than showing the form
  * again.
  */
-export default async function LoginPage() {
+export default async function LoginPage({ searchParams }: PageProps<"/login">) {
   const session = await getCurrentSession();
   if (session) {
     redirect(dashboardPathForRole(session.user.role));
   }
 
+  const { from, ended } = await searchParams;
   return (
     <AuthLayout>
-      <LoginForm />
+      <LoginForm from={typeof from === "string" ? from : undefined} timedOut={ended === "idle"} />
     </AuthLayout>
   );
 }

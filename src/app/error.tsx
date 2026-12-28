@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import Link from "next/link";
 import { Logo } from "@/components/ui/Logo";
-import { Button } from "@/components/ui/Button";
+import { Button, buttonClasses } from "@/components/ui/Button";
 import { WarningIcon } from "@/components/ui/icons/purity-raster-icons";
 
 /**
@@ -49,8 +49,8 @@ export default function GlobalError({
         <Button variant="outline" onClick={() => reset()}>
           Try again
         </Button>
-        <Link href="/">
-          <Button>Back to dashboard</Button>
+        <Link href="/" className={buttonClasses()}>
+          Back to dashboard
         </Link>
       </div>
     </div>

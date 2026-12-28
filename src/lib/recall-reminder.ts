@@ -26,18 +26,13 @@ export const RECALL_REMINDER_COOLDOWN_MS =
 /**
  * The message body.
  *
- * Only invites a reply when the patient can actually send one — the front
- * desk controls that per patient (see `setMessagingAccess`), and telling
- * someone to "reply here" when their composer is disabled is a dead end.
+ * Only invites a reply when the patient can actually send one: the front desk
+ * controls that per patient, and telling someone to "reply here" when they
+ * can't write is a dead end.
  */
-export function recallReminderBody(
-  firstName: string,
-  recallStatus: string | null,
-  canReply: boolean,
-): string {
-  const reason = recallStatus ?? "your recall visit";
+export function recallReminderBody(firstName: string, canReply: boolean): string {
   const closing = canReply
-    ? "Please reply here or call us to schedule."
-    : "Please call the practice to schedule.";
-  return `Hi ${firstName}, this is a friendly reminder that you're due for a follow-up (${reason}). ${closing}`;
+    ? "You can book a time under Appointments, or reply here."
+    : "You can book a time under Appointments, or call the practice.";
+  return `Hi ${firstName}, it's time for your next dental visit. ${closing}`;
 }

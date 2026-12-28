@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/Input";
 import { PhoneIcon, EmailIcon } from "@/components/ui/icons/purity-raster-icons";
 import { updatePatientContact } from "@/lib/actions/update-patient";
 import type { Patient } from "@/generated/prisma/client";
+import { attempt } from "@/lib/attempt";
 
 export interface ContactDetailsCardProps {
   patient: Patient;
@@ -40,7 +41,7 @@ export function ContactDetailsCard({ patient, canEdit = false }: ContactDetailsC
   async function handleSave() {
     setSaving(true);
     setError(null);
-    const result = await updatePatientContact(patient.id, { phone, email });
+    const result = await attempt(updatePatientContact(patient.id, { phone, email }));
     setSaving(false);
     if (result.ok) {
       setEditing(false);
@@ -109,7 +110,7 @@ export function ContactDetailsCard({ patient, canEdit = false }: ContactDetailsC
               type="email"
             />
             {error && (
-              <p role="alert" className="text-sm text-error">
+              <p role="alert" className="text-sm text-error-text">
                 {error}
               </p>
             )}
@@ -118,11 +119,11 @@ export function ContactDetailsCard({ patient, canEdit = false }: ContactDetailsC
           <>
             <div className="flex items-center gap-3 text-sm">
               <PhoneIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span className="text-text-primary">{phone || "Not on file"}</span>
+              <span className="text-text-primary">{patient.phone || "Not on file"}</span>
             </div>
             <div className="flex items-center gap-3 text-sm">
               <EmailIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span className="text-text-primary">{email || "Not on file"}</span>
+              <span className="min-w-0 text-text-primary [overflow-wrap:anywhere]">{patient.email || "Not on file"}</span>
             </div>
           </>
         )}

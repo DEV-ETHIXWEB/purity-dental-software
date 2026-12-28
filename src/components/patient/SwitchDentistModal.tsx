@@ -8,12 +8,12 @@ import { SwapIcon } from "@/components/ui/icons/purity-icons";
 import { CheckmarkIcon } from "@/components/ui/icons/purity-raster-icons";
 import { cn } from "@/lib/cn";
 import { sendPatientMessage } from "@/lib/actions/send-message";
-import type { User } from "@/generated/prisma/client";
+import type { Provider } from "@/lib/provider";
 
 export interface SwitchDentistModalProps {
   patientId: string;
   currentProviderName: string;
-  alternateProviders: User[];
+  alternateProviders: Pick<Provider, "id" | "name">[];
 }
 
 /**
@@ -26,7 +26,7 @@ export interface SwitchDentistModalProps {
  */
 export function SwitchDentistModal({ patientId, currentProviderName, alternateProviders }: SwitchDentistModalProps) {
   const [open, setOpen] = useState(false);
-  const [selected, setSelected] = useState<User | null>(null);
+  const [selected, setSelected] = useState<Pick<Provider, "id" | "name"> | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [requested, setRequested] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -48,7 +48,7 @@ export function SwitchDentistModal({ patientId, currentProviderName, alternatePr
     const result = await sendPatientMessage(
       patientId,
       `I'd like to switch from ${currentProviderName} to ${selected.name}, please.`,
-    );
+    ).catch(() => ({ ok: false, error: "Couldn't send your request. Please try again." }));
     setSubmitting(false);
     if (result.ok) {
       setRequested(true);
@@ -71,12 +71,12 @@ export function SwitchDentistModal({ patientId, currentProviderName, alternatePr
         description={
           requested
             ? undefined
-            : `You're currently seeing ${currentProviderName}. Choose another provider to request a switch.`
+            : `You're currently seeing ${currentProviderName}. Choose another dentist to ask for a switch.`
         }
       >
         {requested ? (
           <div className="flex flex-col items-center gap-3 py-4 text-center">
-            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-success-bg text-success">
+            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-success-bg">
               <CheckmarkIcon className="h-6 w-6" aria-hidden="true" />
             </div>
             <div>
@@ -107,16 +107,12 @@ export function SwitchDentistModal({ patientId, currentProviderName, alternatePr
                     )}
                   >
                     <span className="font-medium text-text-primary">{provider.name}</span>
-                    <span className="text-text-secondary">{provider.role === "DENTIST" ? "Dentist" : "Hygienist"}</span>
                   </button>
                 </li>
               ))}
-              {alternateProviders.length === 0 && (
-                <li className="text-sm text-text-secondary">No other providers available right now.</li>
-              )}
             </ul>
             {error && (
-              <p role="alert" className="text-sm text-error">
+              <p role="alert" className="text-sm text-error-text">
                 {error}
               </p>
             )}

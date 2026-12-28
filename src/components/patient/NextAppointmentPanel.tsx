@@ -5,10 +5,10 @@ import { Avatar } from "@/components/ui/Avatar";
 import { CalendarIconFilled } from "@/components/ui/icons/purity-icons";
 import { EmptyState } from "./EmptyState";
 import { formatFriendlyDate, formatTime } from "./formatters";
-import type { User, Appointment } from "@/generated/prisma/client";
+import type { PatientVisit } from "@/lib/data/appointments";
 
 export interface NextAppointmentPanelProps {
-  appointment: (Appointment & { provider: Pick<User, "name" | "avatarUrl"> }) | null;
+  appointment: PatientVisit | null;
   /** Practice name — shown under the provider so the patient knows where to turn up. */
   practiceName: string;
   /**
@@ -69,7 +69,7 @@ export function NextAppointmentPanel({ appointment, practiceName, timeZone }: Ne
             href="/patient/appointments"
             className="cta-gradient-slide inline-flex min-h-11 items-center justify-center rounded-[var(--radius-lg)] px-4 text-sm font-medium text-white shadow-card transition-transform duration-200 ease-out active:scale-[0.97] motion-reduce:active:scale-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-blue)]"
           >
-            View appointment
+            See my visits
           </Link>
         </CardContent>
       ) : (

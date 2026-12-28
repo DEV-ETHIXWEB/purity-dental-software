@@ -63,9 +63,12 @@ export function PortalShell({
       ? primaryAction
       : undefined;
 
-  // Portals with a tab bar reach every primary destination without the
-  // drawer, so the top bar drops the hamburger for them.
   const hasBottomNav = Boolean(visibleBottomNavItems && visibleBottomNavItems.length > 0);
+  // Settings is in the avatar menu. Anything else the tab bar leaves out still needs the drawer.
+  const needsDrawer = visibleNavItems.some(
+    (item) =>
+      item.href !== profileHref && !visibleBottomNavItems?.some((tab) => tab.href === item.href),
+  );
 
   return (
     /*
@@ -110,7 +113,7 @@ export function PortalShell({
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
           <TopBar
             onOpenMobileNav={() => setMobileNavOpen(true)}
-            showMobileNavButton={!hasBottomNav}
+            showMobileNavButton={needsDrawer}
             user={user}
             showSearch={showSearch}
             homeHref={homeHref}

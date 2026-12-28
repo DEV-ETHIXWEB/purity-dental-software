@@ -15,18 +15,15 @@ import { z } from "zod";
  * missing variable at runtime — not before.
  */
 
+/** A blank value in a hosting dashboard means "not set", not "set to nothing". */
+const optionalString = z
+  .string()
+  .trim()
+  .transform((value) => value || undefined)
+  .optional();
+
 const envSchema = z.object({
   DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
-  // Used to derive additional keyed material if/when the session token
-  // scheme needs it (e.g. HMAC-signing something beyond the random token
-  // itself). Not strictly required by the current bearer-token-hash scheme,
-  // but reserved so rotating to a signed/stateless scheme later doesn't
-  // require a new env var. Falls back to a dev-only constant so local dev
-  // without a `.env` doesn't hard-fail; production must set a real value.
-  SESSION_SECRET: z
-    .string()
-    .min(32, "SESSION_SECRET must be at least 32 characters")
-    .default("dev-only-insecure-session-secret-not-for-production-use"),
   NODE_ENV: z
     .enum(["development", "production", "test"])
     .default("development"),
@@ -39,6 +36,18 @@ const envSchema = z.object({
     .string()
     .min(1)
     .default("http://localhost:3000"),
+  // Everything below is optional. Each feature checks its own values and
+  // stays switched off, with the app still working, until they are set.
+  /** e.g. smtps://user:password@smtp.example.com:465 */
+  SMTP_URL: optionalString,
+  /** The sender, e.g. "Bright Smiles Dental <no-reply@example.com>". */
+  EMAIL_FROM: optionalString,
+  STRIPE_SECRET_KEY: optionalString,
+  STRIPE_WEBHOOK_SECRET: optionalString,
+  /** Lets the host's scheduler, and nobody else, start the daily jobs. */
+  CRON_SECRET: optionalString,
+  /** Set by Vercel: the project's own address, without the scheme. */
+  VERCEL_PROJECT_PRODUCTION_URL: optionalString,
 });
 
 export type Env = z.infer<typeof envSchema>;
@@ -66,6 +75,21 @@ export function getEnv(): Env {
 
   cached = parsed.data;
   return cached;
+}
+
+/**
+ * The app's own address, for links that go into emails and out to Stripe.
+ *
+ * Falls back to the address Vercel provides, so a forgotten setting can't put
+ * "localhost" in a patient's inbox.
+ */
+export function appUrl(): string {
+  const env = getEnv();
+  const configured = env.NEXT_PUBLIC_APP_URL.replace(/\/+$/, "");
+  if (configured.includes("//localhost") && env.VERCEL_PROJECT_PRODUCTION_URL) {
+    return `https://${env.VERCEL_PROJECT_PRODUCTION_URL}`;
+  }
+  return configured;
 }
 
 /** True in production; reads NODE_ENV directly (safe at module scope, no validation needed). */

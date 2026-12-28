@@ -21,6 +21,14 @@ export function formatFriendlyDate(date: Date, timeZone: string) {
   });
 }
 
+/** "Tue" and "Aug 25", the two lines of a day to pick. */
+export function formatDayChip(date: Date, timeZone: string) {
+  return {
+    weekday: date.toLocaleDateString("en-US", { weekday: "short", timeZone }),
+    date: date.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone }),
+  };
+}
+
 export function formatShortDate(date: Date, timeZone: string) {
   return date.toLocaleDateString("en-US", {
     month: "short",
@@ -52,16 +60,6 @@ export function greetingFor(now: Date, timeZone: string) {
   return "Good evening";
 }
 
-/** "Saturday, 16 August" — the dashboard's at-a-glance date line. */
-export function formatHeroDate(date: Date, timeZone: string) {
-  return date.toLocaleDateString("en-GB", {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-    timeZone,
-  });
-}
-
 /**
  * Whole calendar days between two instants, counted on the practice's
  * local day boundaries. A raw millisecond division would call an
@@ -84,20 +82,4 @@ export function formatDayCountdown(days: number) {
   if (days <= 0) return "Today";
   if (days === 1) return "Tomorrow";
   return `${days} days`;
-}
-
-/** "Tue, 25 Aug · 10:30 AM" — the hero card's one-line appointment stamp. */
-export function formatAppointmentStamp(date: Date, timeZone: string) {
-  const day = date.toLocaleDateString("en-GB", {
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-    timeZone,
-  });
-  const time = date.toLocaleTimeString("en-US", {
-    hour: "numeric",
-    minute: "2-digit",
-    timeZone,
-  });
-  return `${day} · ${time}`;
 }

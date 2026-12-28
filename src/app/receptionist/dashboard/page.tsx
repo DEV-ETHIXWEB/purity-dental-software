@@ -7,7 +7,7 @@ import { TodaysVisitsList } from "@/components/receptionist/TodaysVisitsList";
 import { FollowUpsCard } from "@/components/dentist/FollowUpsCard";
 import { requirePageRole } from "@/lib/auth/require-portal";
 import { hasPermission } from "@/lib/auth/permissions";
-import { todaysPracticeAppointments } from "@/lib/data/appointments";
+import { practiceAppointmentsOnDay } from "@/lib/data/appointments";
 import { listFollowUps, recentlyRemindedPatientIds } from "@/lib/data/patients";
 import { clinicTimeZone } from "@/lib/data/organization";
 
@@ -22,7 +22,7 @@ export default async function ReceptionistDashboardPage() {
   const { organizationId } = session.user;
 
   const [today, followUps] = await Promise.all([
-    todaysPracticeAppointments(organizationId, timeZone),
+    practiceAppointmentsOnDay(organizationId, timeZone),
     listFollowUps(organizationId),
   ]);
 
@@ -35,6 +35,7 @@ export default async function ReceptionistDashboardPage() {
     )),
   ];
 
+  const booked = today.filter((a) => a.status !== "CANCELLED").length;
   const canBook = hasPermission(session.user, "schedule.manage");
 
   return (
@@ -43,7 +44,7 @@ export default async function ReceptionistDashboardPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-text-primary">Front Desk</h1>
           <p className="text-sm text-text-secondary">
-            {today.length} visit{today.length === 1 ? "" : "s"} across the practice today.
+            {booked} {booked === 1 ? "visit" : "visits"} across the practice today.
           </p>
         </div>
         {/*

@@ -2,60 +2,56 @@
 
 import type { ReactNode } from "react";
 import { Calendar, Clock, User as UserIcon } from "lucide-react";
-import { Card } from "@/components/ui/Card";
-import { Badge, type BadgeTone } from "@/components/ui/Badge";
-import type { AppointmentStatus, User, Appointment } from "@/generated/prisma/client";
-import { formatFriendlyDate, formatTime } from "./formatters";
 import { useClinicTimeZone } from "@/components/shell/ClinicTimeZone";
+import { Badge, type BadgeTone } from "@/components/ui/Badge";
+import { Card } from "@/components/ui/Card";
+import type { AppointmentStatus } from "@/generated/prisma/client";
+import type { PatientVisit } from "@/lib/data/appointments";
+import { formatFriendlyDate, formatTime } from "./formatters";
 
-const STATUS_LABEL: Record<AppointmentStatus, string> = {
-  SCHEDULED: "Scheduled",
-  CONFIRMED: "Confirmed",
-  CHECKED_IN: "Checked in",
-  IN_PROGRESS: "In progress",
-  COMPLETED: "Completed",
-  CANCELLED: "Cancelled",
-  NO_SHOW: "Missed",
+const STATUS: Record<AppointmentStatus, { label: string; tone: BadgeTone }> = {
+  SCHEDULED: { label: "Booked", tone: "info" },
+  CONFIRMED: { label: "Confirmed", tone: "brand-blue" },
+  CHECKED_IN: { label: "Checked in", tone: "brand-teal" },
+  IN_PROGRESS: { label: "In progress", tone: "warning" },
+  COMPLETED: { label: "Completed", tone: "success" },
+  CANCELLED: { label: "Cancelled", tone: "neutral" },
+  NO_SHOW: { label: "Missed", tone: "error" },
 };
 
-const STATUS_TONE: Record<AppointmentStatus, BadgeTone> = {
-  SCHEDULED: "info",
-  CONFIRMED: "brand-blue",
-  CHECKED_IN: "brand-teal",
-  IN_PROGRESS: "warning",
-  COMPLETED: "success",
-  CANCELLED: "neutral",
-  NO_SHOW: "error",
-};
-
-interface AppointmentCardProps {
-  appointment: Appointment & { provider: Pick<User, "name"> };
+export interface AppointmentCardProps {
+  visit: PatientVisit;
+  /**
+   * Off for a past visit the practice hasn't closed yet: calling it "Booked"
+   * would be wrong, and only they know whether it happened.
+   */
+  showStatus?: boolean;
   action?: ReactNode;
 }
 
-/** Friendly card presentation of one appointment — used across dashboard, appointments list, and history. */
-export function AppointmentCard({ appointment, action }: AppointmentCardProps) {
+export function AppointmentCard({ visit, showStatus = true, action }: AppointmentCardProps) {
   const timeZone = useClinicTimeZone();
+  const status = STATUS[visit.status];
   return (
     <Card className="p-5">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-col gap-1.5">
-          <div className="flex items-center gap-2">
-            <p className="text-base font-semibold text-text-primary">{appointment.procedureType}</p>
-            <Badge tone={STATUS_TONE[appointment.status]}>{STATUS_LABEL[appointment.status]}</Badge>
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-base font-semibold text-text-primary">{visit.procedureType}</h3>
+            {showStatus && <Badge tone={status.tone}>{status.label}</Badge>}
           </div>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-text-secondary">
             <span className="inline-flex items-center gap-1.5">
               <Calendar className="h-4 w-4" aria-hidden="true" />
-              {formatFriendlyDate(appointment.startTime, timeZone)}
+              {formatFriendlyDate(visit.startTime, timeZone)}
             </span>
             <span className="inline-flex items-center gap-1.5">
               <Clock className="h-4 w-4" aria-hidden="true" />
-              {formatTime(appointment.startTime, timeZone)}
+              {formatTime(visit.startTime, timeZone)}
             </span>
             <span className="inline-flex items-center gap-1.5">
               <UserIcon className="h-4 w-4" aria-hidden="true" />
-              {appointment.provider.name}
+              {visit.provider.name}
             </span>
           </div>
         </div>

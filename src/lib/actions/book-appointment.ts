@@ -1,18 +1,22 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { requirePermission } from "@/lib/auth/authorize";
 import { createAppointment } from "@/lib/data/appointments";
 import { getPatientById } from "@/lib/data/patients";
+import { getWaitlistEntryById } from "@/lib/data/waitlist";
 import { getProviderById } from "@/lib/data/providers";
 import { writeAuditLog } from "@/lib/auth/audit-log";
+import { VISIT_NOTES_MAX, isPastBooking, slotTakenMessage } from "@/lib/booking";
+import { notifyPatientVisit } from "@/lib/notify";
+import { revalidateSchedules } from "@/lib/revalidate";
+import { reportFailure } from "@/lib/report-failure";
 
 export interface BookAppointmentResult {
   ok: boolean;
   error?: string;
   appointmentId?: string;
 }
-
 
 /**
  * Books a visit from a staff portal — the Dentist and Hygienist schedules and
@@ -38,6 +42,8 @@ export async function bookAppointment(params: {
   durationMinutes: number;
   procedureType: string;
   notes?: string;
+  /** The waitlist request this visit answers, which then leaves the list. */
+  waitlistEntryId?: string;
 }): Promise<BookAppointmentResult> {
   try {
     const session = await requirePermission("schedule.manage");
@@ -57,6 +63,14 @@ export async function bookAppointment(params: {
     if (Number.isNaN(startTime.getTime())) {
       return { ok: false, error: "That date and time isn't valid." };
     }
+    if (isPastBooking(startTime)) {
+      return { ok: false, error: "That time has already passed. Choose a later one." };
+    }
+
+    const notes = params.notes?.trim() || undefined;
+    if (notes && notes.length > VISIT_NOTES_MAX) {
+      return { ok: false, error: `Keep the note under ${VISIT_NOTES_MAX} characters.` };
+    }
 
     const minutes = Math.round(params.durationMinutes);
     if (!Number.isFinite(minutes) || minutes < 5 || minutes > 480) {
@@ -64,17 +78,26 @@ export async function bookAppointment(params: {
     }
     const endTime = new Date(startTime.getTime() + minutes * 60_000);
 
-    const appointment = await createAppointment({
+    if (params.waitlistEntryId) {
+      const entry = await getWaitlistEntryById(organizationId, params.waitlistEntryId);
+      // Booking someone else instead must not take the waiting patient off the list.
+      if (entry?.patientId !== patient.id) params = { ...params, waitlistEntryId: undefined };
+    }
+
+    const booked = await createAppointment({
       organizationId,
       patientId: patient.id,
       providerId: provider.id,
       procedureType,
       startTime,
       endTime,
+      notes,
+      waitlistEntryId: params.waitlistEntryId,
     });
-    if (!appointment) {
-      return { ok: false, error: `${provider.name} already has an appointment at that time.` };
+    if (!booked.ok) {
+      return { ok: false, error: slotTakenMessage(booked.conflict, provider.name) };
     }
+    const appointment = booked.value;
 
     await writeAuditLog({
       organizationId,
@@ -85,20 +108,11 @@ export async function bookAppointment(params: {
       metadata: { providerId: provider.id, patientId: patient.id, procedureType },
     });
 
-    // Every staff surface that counts or lists appointments.
-    for (const path of [
-      "/schedule",
-      "/dashboard",
-      "/hygienist/schedule",
-      "/hygienist/dashboard",
-      "/receptionist/schedule",
-      "/receptionist/dashboard",
-    ]) {
-      revalidatePath(path);
-    }
-
+    after(() => notifyPatientVisit(appointment.id, "booked"));
+    revalidateSchedules();
     return { ok: true, appointmentId: appointment.id };
-  } catch {
+  } catch (error) {
+    reportFailure("bookAppointment", error);
     return { ok: false, error: "Couldn't book this appointment. Please try again." };
   }
 }

@@ -93,45 +93,34 @@ export function CollectionRateRing({ percent, legend }: CollectionRateRingProps)
   ];
 
   return (
-    <div className="flex w-full items-center justify-center gap-6">
-      {ring}
-      <dl className="flex flex-col gap-2 text-sm">
-        {rows.map((row) => (
-          <div
-            key={row.key}
-            className={cn(
-              "flex items-center gap-2 rounded-[var(--radius-lg)] border border-transparent px-2 py-1.5 transition-all duration-200 ease-out",
-              row.ring,
-              hovered === row.key ? "bg-surface-muted" : "bg-transparent",
-            )}
-            onMouseEnter={() => setHovered(row.key)}
-            onMouseLeave={() => setHovered(null)}
-          >
-            <span
+    // Beside the ring where there is room, under it where there isn't.
+    <div className="@container w-full">
+      <div className="flex flex-col items-center justify-center gap-4 @2xs:flex-row @2xs:gap-6">
+        {ring}
+        <dl className="flex flex-col gap-2 text-sm">
+          {rows.map((row) => (
+            <div
+              key={row.key}
               className={cn(
-                "h-2.5 w-2.5 shrink-0 rounded-full transition-transform duration-200 ease-out",
-                row.dot,
-                hovered === row.key && "scale-125",
+                "rounded-[var(--radius-lg)] border border-transparent px-2 py-1.5 transition-all duration-200 ease-out",
+                row.ring,
+                hovered === row.key ? "bg-surface-muted" : "bg-transparent",
               )}
-              aria-hidden="true"
-            />
-            <div>
-              <dt className="text-text-secondary">{row.label}</dt>
-              <dd className="font-semibold text-text-primary">
+              onMouseEnter={() => setHovered(row.key)}
+              onMouseLeave={() => setHovered(null)}
+            >
+              <dt className="flex items-center gap-2 text-text-secondary">
+                <span className={cn("h-2.5 w-2.5 shrink-0 rounded-full", row.dot)} aria-hidden="true" />
+                {row.label}
+              </dt>
+              <dd className="pl-[1.125rem] font-semibold tabular-nums text-text-primary">
                 {formatCentsAsCurrency(row.cents)}
-                <span
-                  className={cn(
-                    "ml-1.5 text-xs font-normal text-text-secondary transition-opacity duration-200 ease-out",
-                    hovered === row.key ? "opacity-100" : "opacity-0",
-                  )}
-                >
-                  {share(row.cents)}%
-                </span>
+                <span className="ml-1.5 text-xs font-normal text-text-secondary">{share(row.cents)}%</span>
               </dd>
             </div>
-          </div>
-        ))}
-      </dl>
+          ))}
+        </dl>
+      </div>
     </div>
   );
 }

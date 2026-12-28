@@ -4,24 +4,15 @@ import { ArrowRight } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
 import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/Badge";
-import { patientFullName, patientAge } from "@/lib/patient-format";
-import type { Patient } from "@/generated/prisma/client";
+import { patientFullName, patientAge, type PatientSummary } from "@/lib/patient-format";
 import { formatClinicDate } from "@/lib/datetime";
 
 const ALERT_TONE = "error" as const;
 
 export interface RecentConsultationCardProps {
-  patient: Patient;
+  patient: PatientSummary;
   observation: string;
-  /**
-   * The patient's most recent completed visit.
-   *
-   * Passed in rather than read off `patient.lastCleaningAt`: this card
-   * receives the patient embedded in an appointment row, which carries the
-   * raw snapshot column instead of the read-time-derived one — which is how
-   * it came to print "Last cleaning: Mar 21, 2026" directly above "Cleaning
-   * completed on Aug 20, 2026".
-   */
+  /** When that visit was. */
   lastVisitAt: Date | null;
   /** Portal route prefix for the patient profile link (e.g. "/hygienist"). Defaults to the Dentist portal's root. */
   basePath?: string;
@@ -57,7 +48,7 @@ export function RecentConsultationCard({
               {patientFullName(patient)}
             </Link>
             <p className="text-sm text-text-secondary">
-              Age {patientAge(patient)} · {patient.sex === "MALE" ? "Male" : patient.sex === "FEMALE" ? "Female" : "Other"}
+              Age {patientAge(patient)}
             </p>
           </div>
         </div>

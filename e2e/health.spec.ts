@@ -6,9 +6,9 @@ import { test, expect } from "@playwright/test";
  * "database: ok" happy path is a follow-up once Postgres is provisioned.
  */
 test.describe("/api/health", () => {
-  test("returns 200 with a degraded status when the database is unreachable", async ({ request }) => {
+  test("returns 503 with a degraded status when the database is unreachable", async ({ request }) => {
     const response = await request.get("/api/health");
-    expect(response.status()).toBe(200);
+    expect(response.status()).toBe(503);
 
     const body = await response.json();
     expect(body).toMatchObject({

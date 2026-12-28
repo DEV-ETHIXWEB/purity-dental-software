@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { PatientAppointmentsView } from "./PatientAppointmentsView";
+import { HelpCard } from "@/components/patient/HelpCard";
 import { requirePageRole } from "@/lib/auth/require-portal";
+import { ownVisits } from "@/lib/data/appointments";
+import { getPracticeDetails } from "@/lib/data/organization";
 import { getPatientForUser } from "@/lib/data/patients";
-import { appointmentsForPatient } from "@/lib/data/appointments";
 import { listProviders } from "@/lib/data/providers";
+import { PatientAppointmentsView } from "./PatientAppointmentsView";
 
 export const metadata: Metadata = {
   title: "Appointments",
@@ -12,15 +14,19 @@ export const metadata: Metadata = {
 };
 
 export default async function PatientAppointmentsPage() {
-  const session = await requirePageRole(["PATIENT"]);
-  const patient = await getPatientForUser(session.user.id);
+  const { user } = await requirePageRole(["PATIENT"]);
+  const patient = await getPatientForUser(user.id);
   if (!patient) notFound();
 
-  const [myAppointments, providers] = await Promise.all([
-    appointmentsForPatient(session.user.organizationId, patient.id),
-    listProviders(session.user.organizationId),
+  const [{ upcoming, past }, providers, practice] = await Promise.all([
+    ownVisits(user.organizationId, patient.id),
+    listProviders(user.organizationId),
+    getPracticeDetails(user.organizationId),
   ]);
-  const provider = providers[0] ?? null;
+  const phone = practice?.phone ?? null;
+  const bookable = providers.map(({ id, name, role }) => ({ id, name, role }));
+  const seen = [...past, ...upcoming].map((visit) => visit.provider.id);
+  const usual = seen.find((id) => bookable.some((p) => p.id === id)) ?? bookable[0]?.id ?? "";
 
   return (
     <div className="flex flex-col gap-6">
@@ -30,11 +36,16 @@ export default async function PatientAppointmentsPage() {
           Book a new visit, see what&apos;s coming up, and look back at past ones.
         </p>
       </div>
-
       <PatientAppointmentsView
-        initialAppointments={myAppointments}
-        providerId={provider?.id ?? ""}
-        providerName={provider?.name ?? "your provider"}
+        upcoming={upcoming}
+        past={past}
+        providers={bookable}
+        defaultProviderId={usual}
+        phone={phone}
+      />
+      <HelpCard
+        text="Can't find a time that suits you? We can help."
+        contact={{ canMessage: patient.canMessageCareTeam, phone }}
       />
     </div>
   );

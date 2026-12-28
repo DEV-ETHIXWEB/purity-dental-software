@@ -12,7 +12,6 @@ import type { ShellConfig, ShellNotification, ShellUser } from "./types";
 export function dentistShellConfig(
   user: ShellUser,
   timeZone: string,
-  hasUnreadNotifications = false,
   notifications: ShellNotification[] = [],
 ): ShellConfig {
   return {
@@ -21,6 +20,7 @@ export function dentistShellConfig(
       { href: "/dashboard", label: "Dashboard", icon: "dashboard" },
       { href: "/schedule", label: "My Schedule", icon: "schedule" },
       { href: "/patients", label: "Patients", icon: "patients", permission: "patients.view" },
+      { href: "/messages", label: "Messages", icon: "messages", permission: "messaging.reply" },
       { href: "/billing", label: "Billing", icon: "billing", permission: "billing.view" },
       { href: "/settings", label: "Settings", icon: "settings" },
     ],
@@ -34,11 +34,13 @@ export function dentistShellConfig(
       { href: "/dashboard", label: "Home", icon: "dashboard" },
       { href: "/schedule", label: "Schedule", icon: "schedule" },
       { href: "/patients", label: "Patients", icon: "patients", permission: "patients.view" },
+      { href: "/messages", label: "Messages", icon: "messages", permission: "messaging.reply" },
       { href: "/billing", label: "Billing", icon: "billing", permission: "billing.view" },
     ],
     patientsHref: "/patients",
+    messagesHref: "/messages",
     profileHref: "/settings",
-    hasUnreadNotifications,
+    hasUnreadNotifications: notifications.some((n) => n.unread),
     notifications,
     timeZone,
   };
@@ -47,7 +49,6 @@ export function dentistShellConfig(
 export function hygienistShellConfig(
   user: ShellUser,
   timeZone: string,
-  hasUnreadNotifications = false,
   notifications: ShellNotification[] = [],
 ): ShellConfig {
   return {
@@ -76,7 +77,7 @@ export function hygienistShellConfig(
     patientsHref: "/hygienist/patients",
     profileHref: "/hygienist/settings",
     messagesHref: "/hygienist/messages",
-    hasUnreadNotifications,
+    hasUnreadNotifications: notifications.some((n) => n.unread),
     notifications,
     timeZone,
   };
@@ -90,7 +91,6 @@ export function hygienistShellConfig(
 export function receptionistShellConfig(
   user: ShellUser,
   timeZone: string,
-  hasUnreadNotifications = false,
   notifications: ShellNotification[] = [],
 ): ShellConfig {
   return {
@@ -99,6 +99,7 @@ export function receptionistShellConfig(
       { href: "/receptionist/dashboard", label: "Dashboard", icon: "dashboard" },
       { href: "/receptionist/schedule", label: "Schedule", icon: "schedule" },
       { href: "/receptionist/patients", label: "Patients", icon: "patients", permission: "patients.view" },
+      { href: "/receptionist/messages", label: "Messages", icon: "messages", permission: "messaging.reply" },
       { href: "/receptionist/providers", label: "Team", icon: "team", permission: "providers.manage" },
       { href: "/receptionist/billing", label: "Billing", icon: "billing", permission: "billing.view" },
       { href: "/receptionist/settings", label: "Settings", icon: "settings" },
@@ -119,11 +120,12 @@ export function receptionistShellConfig(
       { href: "/receptionist/dashboard", label: "Home", icon: "dashboard" },
       { href: "/receptionist/schedule", label: "Schedule", icon: "schedule" },
       { href: "/receptionist/patients", label: "Patients", icon: "patients", permission: "patients.view" },
-      { href: "/receptionist/providers", label: "Team", icon: "team", permission: "providers.manage" },
+      { href: "/receptionist/messages", label: "Messages", icon: "messages", permission: "messaging.reply" },
       { href: "/receptionist/billing", label: "Billing", icon: "billing", permission: "billing.view" },
     ],
+    messagesHref: "/receptionist/messages",
     profileHref: "/receptionist/settings",
-    hasUnreadNotifications,
+    hasUnreadNotifications: notifications.some((n) => n.unread),
     notifications,
     timeZone,
   };
@@ -139,7 +141,6 @@ export function receptionistShellConfig(
 export function patientShellConfig(
   user: ShellUser,
   timeZone: string,
-  hasUnreadNotifications = false,
   notifications: ShellNotification[] = [],
 ): ShellConfig {
   return {
@@ -171,7 +172,7 @@ export function patientShellConfig(
     patientsHref: "/patient/appointments",
     profileHref: "/patient/settings",
     messagesHref: "/patient/messages",
-    hasUnreadNotifications,
+    hasUnreadNotifications: notifications.some((n) => n.unread),
     notifications,
     timeZone,
   };
@@ -191,7 +192,6 @@ export function patientShellConfig(
 export function adminShellConfig(
   user: ShellUser,
   timeZone: string,
-  hasUnreadNotifications = false,
   notifications: ShellNotification[] = [],
 ): ShellConfig {
   return {
@@ -201,6 +201,7 @@ export function adminShellConfig(
       { href: "/admin/staff", label: "Staff", icon: "team", permission: "staff.manage" },
       { href: "/admin/audit", label: "Activity", icon: "care", permission: "audit.view" },
       { href: "/admin/practice", label: "Practice", icon: "billing", permission: "practice.manage" },
+      { href: "/receptionist/dashboard", label: "Front desk", icon: "schedule" },
       { href: "/admin/settings", label: "Settings", icon: "settings" },
     ],
     user,
@@ -215,7 +216,7 @@ export function adminShellConfig(
       { href: "/admin/practice", label: "Practice", icon: "billing", permission: "practice.manage" },
     ],
     profileHref: "/admin/settings",
-    hasUnreadNotifications,
+    hasUnreadNotifications: notifications.some((n) => n.unread),
     notifications,
     timeZone,
   };

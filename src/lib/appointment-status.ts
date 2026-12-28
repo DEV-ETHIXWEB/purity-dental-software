@@ -1,4 +1,5 @@
 import type { AppointmentStatus } from "@/generated/prisma/client";
+import { clinicDayKey } from "@/lib/datetime";
 
 /**
  * Appointment lifecycle helpers shared by the staff portals.
@@ -55,4 +56,87 @@ export function displayStatusLabel(
   now: Date = new Date(),
 ): string {
   return isUnresolvedPastVisit(appointment, now) ? "Missed" : statusLabels[appointment.status];
+}
+
+/** A visit that is over or called off. It can't be moved, and it no longer needs its slot (unless it happened). */
+export function isClosedVisit(status: AppointmentStatus): boolean {
+  return !OPEN_STATUSES.includes(status);
+}
+
+/** Statuses that free the slot for someone else. */
+export const SLOT_FREE_STATUSES: AppointmentStatus[] = ["CANCELLED", "NO_SHOW"];
+
+export interface StatusStep {
+  to: AppointmentStatus;
+  label: string;
+  /** Puts a mistake right rather than moving the visit along. */
+  undo?: boolean;
+}
+
+/** Where a visit can go from each status, the usual next step first. */
+const STEPS: Record<AppointmentStatus, StatusStep[]> = {
+  SCHEDULED: [
+    { to: "CHECKED_IN", label: "Check in" },
+    { to: "CONFIRMED", label: "Confirm" },
+    { to: "NO_SHOW", label: "Mark as no show" },
+    { to: "CANCELLED", label: "Cancel visit" },
+  ],
+  CONFIRMED: [
+    { to: "CHECKED_IN", label: "Check in" },
+    { to: "NO_SHOW", label: "Mark as no show" },
+    { to: "CANCELLED", label: "Cancel visit" },
+    { to: "SCHEDULED", label: "Undo confirm", undo: true },
+  ],
+  CHECKED_IN: [
+    { to: "IN_PROGRESS", label: "Start visit" },
+    { to: "CANCELLED", label: "Cancel visit" },
+    { to: "CONFIRMED", label: "Undo check in", undo: true },
+  ],
+  IN_PROGRESS: [
+    { to: "COMPLETED", label: "Complete" },
+    { to: "CHECKED_IN", label: "Undo start", undo: true },
+  ],
+  COMPLETED: [{ to: "IN_PROGRESS", label: "Reopen visit", undo: true }],
+  CANCELLED: [{ to: "SCHEDULED", label: "Restore visit", undo: true }],
+  NO_SHOW: [{ to: "CHECKED_IN", label: "Arrived late", undo: true }],
+};
+
+/**
+ * The status changes that make sense for this visit right now. Patients can
+ * only be checked in, seen or finished on the day, a no show needs the start
+ * time to have passed, and a cancelled visit only comes back if it is still ahead.
+ */
+export function statusSteps(
+  visit: { status: AppointmentStatus; startTime: Date },
+  timeZone: string,
+  now: Date = new Date(),
+): StatusStep[] {
+  const isToday = clinicDayKey(visit.startTime, timeZone) === clinicDayKey(now, timeZone);
+  const hasStarted = visit.startTime <= now;
+  return STEPS[visit.status].filter(({ to }) => {
+    switch (to) {
+      case "CHECKED_IN":
+      case "IN_PROGRESS":
+      case "COMPLETED":
+        return isToday;
+      case "NO_SHOW":
+        return hasStarted;
+      case "SCHEDULED":
+      case "CONFIRMED":
+        return visit.status === "CANCELLED" ? !hasStarted : isToday || !hasStarted;
+      case "CANCELLED":
+        return isToday || !hasStarted;
+    }
+  });
+}
+
+/** Treatment starting within this long of the booked time counts as on time. */
+const ON_TIME_MINUTES = 15;
+
+export function startedOnTime(startTime: Date, startedAt: Date | null): boolean | null {
+  return startedAt && startedAt.getTime() - startTime.getTime() <= ON_TIME_MINUTES * 60_000
+    ? true
+    : startedAt
+      ? false
+      : null;
 }

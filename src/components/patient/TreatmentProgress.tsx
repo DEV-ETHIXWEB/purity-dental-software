@@ -90,7 +90,7 @@ export function TreatmentProgress({ items }: { items: TreatmentPlanItem[] }) {
                     "animate-pop-in flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-2 text-xs font-semibold transition-colors duration-300 ease-out",
                     isDone && "border-success bg-success text-white",
                     isCurrent &&
-                      "border-[var(--color-brand-blue)] bg-[var(--color-brand-blue)] text-white ring-4 ring-[color-mix(in_srgb,var(--color-brand-blue)_18%,transparent)]",
+                      "border-[var(--color-brand-blue-text)] bg-[var(--color-brand-blue-text)] text-white ring-4 ring-[color-mix(in_srgb,var(--color-brand-blue)_18%,transparent)]",
                     !isDone && !isCurrent && "border-border-strong bg-surface text-text-secondary",
                   )}
                   aria-hidden="true"

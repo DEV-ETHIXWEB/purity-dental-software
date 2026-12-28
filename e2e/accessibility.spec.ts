@@ -10,6 +10,10 @@ import AxeBuilder from "@axe-core/playwright";
  * token fails CI here instead of only being caught by chance.
  */
 test.describe("accessibility (axe-core)", () => {
+  // Without this the scan can catch the card halfway through fading in, and
+  // read its half-transparent text as low contrast.
+  test.use({ contextOptions: { reducedMotion: "reduce" } });
+
   for (const path of ["/login", "/forgot-password", "/reset-password"]) {
     test(`${path} has no WCAG A/AA violations`, async ({ page }) => {
       await page.goto(path);

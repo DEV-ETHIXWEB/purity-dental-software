@@ -2,103 +2,97 @@
 
 import { requirePermission } from "@/lib/auth/authorize";
 import { prisma } from "@/lib/prisma";
-import { getPatientById } from "@/lib/data/patients";
 import { writeAuditLog } from "@/lib/auth/audit-log";
+import { revalidatePatient } from "@/lib/revalidate";
+import { patientIdentitySchema } from "@/lib/patient-registration-schema";
+import { patientFullName } from "@/lib/patient-format";
+import { isEmail, isPhone } from "@/lib/validation/contact";
+import type { PermissionKey } from "@/lib/auth/permissions";
+import type { Prisma } from "@/generated/prisma/client";
+import { reportFailure } from "@/lib/report-failure";
 
-/**
- * Patient-record field-group permissions, per the Figma "Purity Research"
- * flow diagram's explicit legend on the Hygienist/Dentist → Patients →
- * "Overview of data of patient" node:
- *   - Demographics / Medical history / Treatment plan: Dentist & Hygienist
- *     VIEW ONLY; Receptionist inputs this data. (Medical history has since
- *     departed from this: see `update-medical-history.ts`.)
- *   - Docs & prescriptions, Billing details (insurance/payment), Contact:
- *     all three staff roles can enter/edit.
- * Enforced here server-side (never UI-only) via `requireRole` — the UI also
- * hides the edit affordance for roles that can't use it, but that's a
- * courtesy, not the security boundary.
- */
+/** Edits to the patient record, one group of fields each. Medical history has its own action. */
 
 interface ActionResult {
   ok: boolean;
   error?: string;
 }
 
+async function savePatient(
+  patientId: string,
+  permission: PermissionKey,
+  action: string,
+  data: Prisma.PatientUpdateInput,
+): Promise<ActionResult> {
+  try {
+    const session = await requirePermission(permission);
+    const { organizationId } = session.user;
+    const patient = await prisma.patient.findFirst({
+      where: { id: patientId, organizationId },
+      select: { id: true },
+    });
+    if (!patient) return { ok: false, error: "Patient not found." };
+
+    const saved = await prisma.patient.update({
+      where: { id: patient.id },
+      data,
+      select: { firstName: true, lastName: true, userId: true },
+    });
+    if (saved.userId) {
+      // Their login shows the same name as their record.
+      await prisma.user.update({ where: { id: saved.userId }, data: { name: patientFullName(saved) } });
+    }
+    await writeAuditLog({
+      organizationId,
+      actorUserId: session.user.id,
+      action,
+      resourceType: "Patient",
+      resourceId: patient.id,
+    });
+    revalidatePatient(patient.id);
+    return { ok: true };
+  } catch (error) {
+    reportFailure("savePatient", error);
+    return { ok: false, error: "Couldn't save those changes. Please try again." };
+  }
+}
+
 export async function updatePatientContact(
   patientId: string,
   data: { phone: string; email: string },
 ): Promise<ActionResult> {
-  try {
-    const session = await requirePermission("patients.manage");
-    const patient = await getPatientById(session.user.organizationId, patientId);
-    if (!patient) return { ok: false, error: "Patient not found." };
-
-    await prisma.patient.update({
-      where: { id: patientId },
-      data: { phone: data.phone, email: data.email },
-    });
-    await writeAuditLog({
-      organizationId: session.user.organizationId,
-      actorUserId: session.user.id,
-      action: "patient.contact_updated",
-      resourceType: "Patient",
-      resourceId: patientId,
-    });
-    return { ok: true };
-  } catch {
-    return { ok: false, error: "Couldn't save contact details. Please try again." };
-  }
+  const phone = data.phone.trim();
+  const email = data.email.trim().toLowerCase();
+  if (!isPhone(phone)) return { ok: false, error: "Enter a valid phone number." };
+  if (email && !isEmail(email)) return { ok: false, error: "Enter a valid email address." };
+  return savePatient(patientId, "patients.manage", "patient.contact_updated", { phone, email: email || null });
 }
 
 export async function updatePatientBilling(
   patientId: string,
   data: { insuranceProvider: string; insurancePlan: string },
 ): Promise<ActionResult> {
-  try {
-    const session = await requirePermission("patients.manage");
-    const patient = await getPatientById(session.user.organizationId, patientId);
-    if (!patient) return { ok: false, error: "Patient not found." };
-
-    await prisma.patient.update({
-      where: { id: patientId },
-      data: { insuranceProvider: data.insuranceProvider, insurancePlan: data.insurancePlan },
-    });
-    await writeAuditLog({
-      organizationId: session.user.organizationId,
-      actorUserId: session.user.id,
-      action: "patient.billing_updated",
-      resourceType: "Patient",
-      resourceId: patientId,
-    });
-    return { ok: true };
-  } catch {
-    return { ok: false, error: "Couldn't save billing details. Please try again." };
+  const insuranceProvider = data.insuranceProvider.trim();
+  const insurancePlan = data.insurancePlan.trim();
+  if (insuranceProvider.length > 80 || insurancePlan.length > 80) {
+    return { ok: false, error: "Keep the insurer and plan names under 80 characters." };
   }
+  if (insurancePlan && !insuranceProvider) return { ok: false, error: "Add the insurance provider too." };
+  return savePatient(patientId, "patients.manage", "patient.billing_updated", {
+    insuranceProvider: insuranceProvider || null,
+    insurancePlan: insurancePlan || null,
+  });
 }
 
-/** Demographics/medical history — Receptionist/Admin only; Dentist/Hygienist are view-only per the Figma flow. */
+/** Name, date of birth and sex. */
 export async function updatePatientDemographics(
   patientId: string,
-  data: { firstName: string; lastName: string; phone: string },
+  data: { firstName: string; lastName: string; dateOfBirth: string; sex: string },
 ): Promise<ActionResult> {
-  try {
-    const session = await requirePermission("patients.register");
-    const patient = await getPatientById(session.user.organizationId, patientId);
-    if (!patient) return { ok: false, error: "Patient not found." };
-
-    await prisma.patient.update({
-      where: { id: patientId },
-      data: { firstName: data.firstName, lastName: data.lastName, phone: data.phone },
-    });
-    await writeAuditLog({
-      organizationId: session.user.organizationId,
-      actorUserId: session.user.id,
-      action: "patient.demographics_updated",
-      resourceType: "Patient",
-      resourceId: patientId,
-    });
-    return { ok: true };
-  } catch {
-    return { ok: false, error: "Couldn't save demographics. Please try again." };
-  }
+  const parsed = patientIdentitySchema.safeParse(data);
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0].message };
+  return savePatient(patientId, "patients.register", "patient.demographics_updated", {
+    ...parsed.data,
+    dateOfBirth: new Date(parsed.data.dateOfBirth),
+  });
 }
