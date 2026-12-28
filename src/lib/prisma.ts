@@ -1,13 +1,13 @@
 import { PrismaClient } from "@/generated/prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
-import { getEnv } from "@/lib/env";
+import { databaseUrl } from "@/lib/env";
 
 // Prisma 7 requires an explicit driver adapter at runtime (the schema file no
 // longer carries a connection URL). This module wires that up once and
 // reuses a single PrismaClient instance across hot reloads in development.
 //
 // The PrismaPg adapter is constructed lazily (inside getPrisma()) rather
-// than at module scope, via getEnv() — matching getEnv()'s own "validate at
+// than at module scope, via databaseUrl() — matching getEnv()'s own "validate at
 // request time, not import time" contract (see src/lib/env.ts) so
 // `next build`'s static analysis of route modules that merely import this
 // file doesn't require DATABASE_URL to be set.
@@ -25,7 +25,7 @@ const globalForPrisma = globalThis as unknown as {
  * the login action and the file routes opt back in with an explicit `select`.
  */
 function createPrismaClient() {
-  const adapter = new PrismaPg({ connectionString: getEnv().DATABASE_URL });
+  const adapter = new PrismaPg({ connectionString: databaseUrl() });
   return new PrismaClient({
     adapter,
     omit: {

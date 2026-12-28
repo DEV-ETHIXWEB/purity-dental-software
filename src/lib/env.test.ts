@@ -38,10 +38,12 @@ describe("getEnv", () => {
     process.env = { ...ORIGINAL_ENV };
   });
 
-  it("throws a descriptive error when DATABASE_URL is missing", async () => {
-    delete process.env.DATABASE_URL;
-    const { getEnv } = await freshEnv();
-    expect(() => getEnv()).toThrow(/DATABASE_URL/);
+  it.each([undefined, "", "  "])("without a database address (%j), only the database is off", async (value) => {
+    setEnvVar("DATABASE_URL", value);
+    setEnvVar("SMTP_URL", "smtps://mail.example.com");
+    const { databaseUrl, getEnv } = await freshEnv();
+    expect(getEnv().SMTP_URL).toBe("smtps://mail.example.com");
+    expect(() => databaseUrl()).toThrow(/DATABASE_URL/);
   });
 
   it("succeeds when required vars are present", async () => {

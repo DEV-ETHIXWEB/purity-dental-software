@@ -23,7 +23,9 @@ const optionalString = z
   .optional();
 
 const envSchema = z.object({
-  DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
+  // Needed for nearly everything, but checked by `databaseUrl()` instead of
+  // here: pages that don't use the database must open without one.
+  DATABASE_URL: optionalString,
   NODE_ENV: z
     .enum(["development", "production", "test"])
     .default("development"),
@@ -75,6 +77,13 @@ export function getEnv(): Env {
 
   cached = parsed.data;
   return cached;
+}
+
+/** Where the database is. Throws when that isn't set. */
+export function databaseUrl(): string {
+  const { DATABASE_URL } = getEnv();
+  if (!DATABASE_URL) throw new Error("DATABASE_URL isn't set, so there is no database to use.");
+  return DATABASE_URL;
 }
 
 /**
