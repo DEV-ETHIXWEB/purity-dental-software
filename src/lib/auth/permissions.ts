@@ -38,7 +38,13 @@ export const PERMISSIONS = {
   },
   "clinical.manage": {
     label: "Manage clinical records",
-    description: "Documents, prescriptions and consent forms.",
+    description: "Documents, consent forms and medical history.",
+    group: "Patients",
+  },
+  // Separate from `clinical.manage` because the front desk holds that one.
+  "prescriptions.manage": {
+    label: "Prescribe",
+    description: "Write prescriptions and mark them completed or cancelled.",
     group: "Patients",
   },
   "treatment.log": {
@@ -124,6 +130,7 @@ const ROLE_DEFAULTS: Record<UserRole, readonly PermissionKey[]> = {
     "patients.view",
     "patients.manage",
     "clinical.manage",
+    "prescriptions.manage",
     "treatment.log",
     "billing.view",
     "billing.manage",
@@ -137,6 +144,8 @@ const ROLE_DEFAULTS: Record<UserRole, readonly PermissionKey[]> = {
     // existed: the actions behind them were gated on a role list that
     // included HYGIENIST, and wiring the gates up was not meant to take
     // anything away. Narrow them here if that was never intended.
+    // Prescribing is the exception: it was narrowed to dentists. Where a
+    // hygienist is licensed to prescribe, an admin grants it per person.
     "patients.manage",
     "clinical.manage",
     "treatment.log",

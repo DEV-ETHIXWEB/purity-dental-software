@@ -14,6 +14,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/Tabs";
 import { ContactDetailsCard } from "@/components/dentist/ContactDetailsCard";
 import { MessagingAccessSection } from "@/components/receptionist/MessagingAccessSection";
 import { BillingDetailsCard } from "@/components/dentist/BillingDetailsCard";
+import { MedicalHistorySection } from "@/components/dentist/MedicalHistorySection";
 import { InvoiceStatusBadge } from "@/components/dentist/InvoiceStatusBadge";
 import { RecallStatusBadge } from "@/components/dentist/PatientStatusBadge";
 import {
@@ -160,20 +161,7 @@ export function ReceptionistPatientProfileView({
           <Card className="divide-y divide-border">
             <ContactDetailsCard patient={patient} canEdit />
             <section className="p-4">
-              <h3 className="text-[15px] font-semibold tracking-tight text-text-primary">Medical Alerts</h3>
-              <div className="mt-3">
-                {patient.medicalAlerts.length > 0 ? (
-                  <div className="flex flex-wrap gap-2">
-                    {patient.medicalAlerts.map((alert) => (
-                      <Badge key={alert} tone="error">
-                        {alert}
-                      </Badge>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-sm text-text-secondary">No known alerts on file.</p>
-                )}
-              </div>
+              <MedicalHistorySection patient={patient} />
             </section>
             <MessagingAccessSection
               patientId={patient.id}

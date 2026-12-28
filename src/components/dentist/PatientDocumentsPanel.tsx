@@ -6,6 +6,7 @@ import { FileText, ImageIcon, Loader2, Paperclip, Trash2, Upload } from "lucide-
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { Modal } from "@/components/ui/Modal";
 import { cn } from "@/lib/cn";
 import { uploadPatientDocument, deletePatientDocument } from "@/lib/actions/clinical-records";
 import type { DocumentSummary } from "@/lib/data/clinical-records";
@@ -68,7 +69,11 @@ export function PatientDocumentsPanel({ patientId, documents, canManage }: Patie
   const [fileName, setFileName] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [removingId, setRemovingId] = useState<string | null>(null);
+  const [removing, setRemoving] = useState(false);
+  /** The document the confirm window is about. Kept while it animates shut. */
+  const [toRemove, setToRemove] = useState<DocumentSummary | null>(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -90,13 +95,18 @@ export function PatientDocumentsPanel({ patientId, documents, canManage }: Patie
     }
   }
 
-  async function handleDelete(id: string) {
-    setRemovingId(id);
-    setError(null);
-    const result = await deletePatientDocument(id);
-    setRemovingId(null);
-    if (result.ok) router.refresh();
-    else setError(result.error ?? "Couldn't remove that document.");
+  async function handleRemove() {
+    if (!toRemove || removing) return;
+    setRemoving(true);
+    setRemoveError(null);
+    const result = await deletePatientDocument(toRemove.id);
+    setRemoving(false);
+    if (result.ok) {
+      setConfirmOpen(false);
+      router.refresh();
+    } else {
+      setRemoveError(result.error ?? "Couldn't remove that document.");
+    }
   }
 
   return (
@@ -235,22 +245,49 @@ export function PatientDocumentsPanel({ patientId, documents, canManage }: Patie
                 {mayManage && (
                   <button
                     type="button"
-                    onClick={() => handleDelete(doc.id)}
-                    disabled={removingId === doc.id}
+                    onClick={() => {
+                      setToRemove(doc);
+                      setRemoveError(null);
+                      setConfirmOpen(true);
+                    }}
                     aria-label={`Remove ${doc.title}`}
                     className="shrink-0 rounded-[var(--radius-md)] p-2 text-text-secondary transition-colors duration-200 ease-out hover:bg-error-bg hover:text-error-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-blue)] disabled:opacity-50"
                   >
-                    {removingId === doc.id ? (
-                      <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                    ) : (
-                      <Trash2 className="h-4 w-4" aria-hidden="true" />
-                    )}
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
                   </button>
                 )}
               </li>
             );
           })}
         </ul>
+      )}
+
+      {toRemove && (
+        <Modal
+          open={confirmOpen}
+          onClose={() => !removing && setConfirmOpen(false)}
+          title="Remove this document?"
+          footer={
+            <>
+              <Button variant="outline" onClick={() => setConfirmOpen(false)} disabled={removing}>
+                Keep it
+              </Button>
+              <Button variant="danger" onClick={handleRemove} disabled={removing}>
+                {removing ? "Removing…" : "Remove"}
+              </Button>
+            </>
+          }
+        >
+          <p className="text-sm text-text-secondary">
+            <strong className="font-medium text-text-primary [overflow-wrap:anywhere]">{toRemove.title}</strong>{" "}
+            will no longer show for the practice or the patient.
+          </p>
+          {removeError && (
+            <p role="alert" className="mt-3 text-sm text-error-text">
+              {removeError}
+            </p>
+          )}
+        </Modal>
       )}
     </section>
   );

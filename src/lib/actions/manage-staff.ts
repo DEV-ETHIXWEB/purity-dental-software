@@ -7,6 +7,12 @@ import { writeAuditLog } from "@/lib/auth/audit-log";
 import { hashPassword } from "@/lib/auth/password";
 import { activeAdminCount } from "@/lib/data/staff";
 import { PERMISSION_KEYS, parseOverrides, type PermissionKey } from "@/lib/auth/permissions";
+import {
+  overridesForAssignedRole,
+  refuseAccountChange,
+  refusePermissionChange,
+  refuseRoleAssignment,
+} from "@/lib/auth/staff-guard";
 import { Prisma, type UserRole } from "@/generated/prisma/client";
 
 export interface StaffActionResult {
@@ -29,6 +35,16 @@ const ADMIN_PATHS = [
 function revalidateAdmin(userId?: string) {
   for (const path of ADMIN_PATHS) revalidatePath(path);
   if (userId) revalidatePath(`/admin/staff/${userId}`);
+}
+
+/**
+ * Overrides as they should be stored. `Prisma.DbNull` (a real SQL NULL), not
+ * `undefined` — undefined means "leave this column alone", which would
+ * silently keep the last override set when clearing the final one. Emptying
+ * the object back to NULL keeps "no exceptions" identical to "never had any".
+ */
+function storedOverrides(overrides: Partial<Record<PermissionKey, boolean>>) {
+  return Object.keys(overrides).length > 0 ? overrides : Prisma.DbNull;
 }
 
 function isValidEmail(email: string): boolean {
@@ -64,6 +80,8 @@ export async function createStaffMember(params: {
     if (!ASSIGNABLE_ROLES.includes(params.role)) {
       return { ok: false, error: "That isn't a role you can assign." };
     }
+    const refused = refuseRoleAssignment(session.user, params.role);
+    if (refused) return { ok: false, error: refused };
     if (params.password.length < 12) {
       return { ok: false, error: "Password must be at least 12 characters." };
     }
@@ -80,6 +98,7 @@ export async function createStaffMember(params: {
         email,
         phone,
         role: params.role,
+        permissionOverrides: storedOverrides(overridesForAssignedRole(session.user, params.role)),
         passwordHash: await hashPassword(params.password),
       },
       select: { id: true },
@@ -122,9 +141,11 @@ export async function updateStaffMember(params: {
 
     const target = await prisma.user.findFirst({
       where: { id: params.userId, organizationId, role: { not: "PATIENT" } },
-      select: { id: true, name: true, email: true },
+      select: { id: true, role: true, name: true, email: true },
     });
     if (!target) return { ok: false, error: "That staff member is no longer in this practice." };
+    const refused = refuseAccountChange(session.user, target);
+    if (refused) return { ok: false, error: refused };
 
     if (email !== target.email) {
       const clash = await prisma.user.findUnique({ where: { email }, select: { id: true } });
@@ -159,7 +180,8 @@ export async function updateStaffMember(params: {
  * explicit decision about that person ("this one may manage billing"), and
  * silently dropping it on a role change would quietly widen or narrow what
  * they can do. The role's defaults move; the exceptions stay until an admin
- * clears them.
+ * clears them. The one addition is prescribing — see
+ * `overridesForAssignedRole`.
  */
 export async function setStaffRole(params: {
   userId: string;
@@ -175,9 +197,11 @@ export async function setStaffRole(params: {
 
     const target = await prisma.user.findFirst({
       where: { id: params.userId, organizationId, role: { not: "PATIENT" } },
-      select: { id: true, role: true, isActive: true },
+      select: { id: true, role: true, isActive: true, permissionOverrides: true },
     });
     if (!target) return { ok: false, error: "That staff member is no longer in this practice." };
+    const refused = refuseRoleAssignment(session.user, params.role, target);
+    if (refused) return { ok: false, error: refused };
     if (target.role === params.role) return { ok: true };
 
     // Demoting the last admin leaves nobody who can manage staff or
@@ -188,7 +212,15 @@ export async function setStaffRole(params: {
       }
     }
 
-    await prisma.user.update({ where: { id: target.id }, data: { role: params.role } });
+    await prisma.user.update({
+      where: { id: target.id },
+      data: {
+        role: params.role,
+        permissionOverrides: storedOverrides(
+          overridesForAssignedRole(session.user, params.role, target.permissionOverrides),
+        ),
+      },
+    });
 
     await writeAuditLog({
       organizationId,
@@ -233,6 +265,8 @@ export async function setStaffActive(params: {
       select: { id: true, isActive: true, role: true },
     });
     if (!target) return { ok: false, error: "That staff member is no longer in this practice." };
+    const refused = refuseAccountChange(session.user, target);
+    if (refused) return { ok: false, error: refused };
     if (target.isActive === params.isActive) return { ok: true };
 
     if (!params.isActive && target.role === "ADMIN") {
@@ -284,9 +318,11 @@ export async function resetStaffPassword(params: {
 
     const target = await prisma.user.findFirst({
       where: { id: params.userId, organizationId, role: { not: "PATIENT" } },
-      select: { id: true },
+      select: { id: true, role: true },
     });
     if (!target) return { ok: false, error: "That staff member is no longer in this practice." };
+    const refused = refuseAccountChange(session.user, target);
+    if (refused) return { ok: false, error: refused };
 
     await prisma.user.update({
       where: { id: target.id },
@@ -341,6 +377,8 @@ export async function setStaffPermission(params: {
       select: { id: true, role: true, permissionOverrides: true },
     });
     if (!target) return { ok: false, error: "That staff member is no longer in this practice." };
+    const refused = refusePermissionChange(session.user, target, params.permission, params.value);
+    if (refused) return { ok: false, error: refused };
 
     // Locking yourself out of permission management is unrecoverable in-app.
     if (
@@ -360,14 +398,7 @@ export async function setStaffPermission(params: {
 
     await prisma.user.update({
       where: { id: target.id },
-      data: {
-        // `Prisma.DbNull` (a real SQL NULL), not `undefined` — undefined means
-        // "leave this column alone", which would silently keep the last
-        // override set when clearing the final one. Emptying the object back
-        // to NULL keeps "no exceptions" identical to "never had any".
-        permissionOverrides:
-          Object.keys(overrides).length > 0 ? overrides : Prisma.DbNull,
-      },
+      data: { permissionOverrides: storedOverrides(overrides) },
     });
 
     await writeAuditLog({

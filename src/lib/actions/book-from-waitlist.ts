@@ -1,7 +1,7 @@
 "use server";
 
 import { requirePermission } from "@/lib/auth/authorize";
-import { createAppointment, hasOverlappingAppointment } from "@/lib/data/appointments";
+import { createAppointment } from "@/lib/data/appointments";
 import { getWaitlistEntryById, removeWaitlistEntry } from "@/lib/data/waitlist";
 import { getProviderById } from "@/lib/data/providers";
 import { writeAuditLog } from "@/lib/auth/audit-log";
@@ -43,9 +43,6 @@ export async function bookFromWaitlist(params: {
 
     const startTime = new Date(params.startTime);
     const endTime = new Date(params.endTime);
-    if (await hasOverlappingAppointment(session.user.organizationId, provider.id, startTime, endTime)) {
-      return { ok: false, error: "That provider already has an appointment at this time." };
-    }
 
     const appointment = await createAppointment({
       organizationId: session.user.organizationId,
@@ -55,6 +52,9 @@ export async function bookFromWaitlist(params: {
       startTime,
       endTime,
     });
+    if (!appointment) {
+      return { ok: false, error: "That provider already has an appointment at this time." };
+    }
 
     await removeWaitlistEntry(session.user.organizationId, params.waitlistEntryId);
 

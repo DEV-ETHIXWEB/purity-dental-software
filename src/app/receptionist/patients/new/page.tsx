@@ -27,7 +27,7 @@ export default async function RegisterPatientPage() {
         </Link>
         <h1 className="text-2xl font-semibold text-text-primary">Register Patient</h1>
         <p className="text-sm text-text-secondary">
-          Enter the new patient&apos;s demographic, contact, and insurance information.
+          Enter the new patient&apos;s personal, contact, medical and insurance information.
         </p>
       </div>
 

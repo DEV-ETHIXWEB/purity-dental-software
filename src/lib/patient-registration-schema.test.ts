@@ -59,6 +59,27 @@ describe("patientRegistrationSchema", () => {
     }
   });
 
+  it("reads the medical boxes one entry per line, and treats them as optional", () => {
+    const filled = patientRegistrationSchema.parse({
+      ...validInput,
+      medicalAlerts: "Penicillin allergy\n\n latex allergy ",
+      medications: "Metformin 500mg, twice daily",
+    });
+    expect(filled.medicalAlerts).toEqual(["Penicillin allergy", "latex allergy"]);
+    expect(filled.medications).toEqual(["Metformin 500mg, twice daily"]);
+    expect(filled.conditions).toEqual([]);
+
+    const blank = patientRegistrationSchema.parse(validInput);
+    expect(blank.medicalAlerts).toEqual([]);
+    expect(blank.noKnownAllergies).toBe(false);
+  });
+
+  it("rejects an unreasonably long medical entry, against its own field", () => {
+    const result = patientRegistrationSchema.safeParse({ ...validInput, medicalAlerts: "x".repeat(121) });
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error.issues[0].path[0]).toBe("medicalAlerts");
+  });
+
   it("still rejects an insurance provider that is too long", () => {
     const result = patientRegistrationSchema.safeParse({
       firstName: "Jo",

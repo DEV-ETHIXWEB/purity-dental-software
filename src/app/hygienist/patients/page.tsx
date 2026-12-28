@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { PatientsTable } from "@/components/dentist/PatientsTable";
 import { OverdueRecallsCard } from "@/components/hygienist/OverdueRecallsCard";
 import { requirePagePermission } from "@/lib/auth/require-portal";
-import { listPatients } from "@/lib/data/patients";
+import { listPatients, recentlyRemindedPatientIds } from "@/lib/data/patients";
 
 export const metadata: Metadata = {
   title: "Patients",
@@ -14,6 +14,10 @@ export default async function HygienistPatientsPage({
 }: PageProps<"/hygienist/patients">) {
   const session = await requirePagePermission("patients.view", ["HYGIENIST", "ADMIN"]);
   const patients = await listPatients(session.user.organizationId);
+  const reminded = await recentlyRemindedPatientIds(
+    session.user.organizationId,
+    patients.map((p) => p.id),
+  );
   const { q } = await searchParams;
 
   return (
@@ -25,7 +29,7 @@ export default async function HygienistPatientsPage({
         </p>
       </div>
 
-      <OverdueRecallsCard patients={patients} />
+      <OverdueRecallsCard patients={patients} remindedPatientIds={[...reminded]} />
 
       <PatientsTable patients={patients} basePath="/hygienist" initialQuery={typeof q === "string" ? q : undefined} />
     </div>

@@ -2,12 +2,14 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Check, Loader2, Pill, Plus, X } from "lucide-react";
+import { Check, Loader2, Pill, Plus, TriangleAlert, X } from "lucide-react";
 import { Badge, type BadgeTone } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { MedicalAlerts, type PatientAlerts } from "@/components/dentist/MedicalAlerts";
 import { cn } from "@/lib/cn";
 import { addPrescription, setPrescriptionStatus } from "@/lib/actions/clinical-records";
+import { allergyConflicts } from "@/lib/drug-allergy";
 import type { PrescriptionWithPrescriber } from "@/lib/data/clinical-records";
 import type { PrescriptionStatus } from "@/generated/prisma/client";
 import { formatClinicDate } from "@/lib/datetime";
@@ -15,7 +17,7 @@ import { useClinicTimeZone } from "@/components/shell/ClinicTimeZone";
 import { useCan } from "@/components/auth/Permissions";
 
 export interface PatientPrescriptionsPanelProps {
-  patientId: string;
+  patient: PatientAlerts & { id: string };
   prescriptions: PrescriptionWithPrescriber[];
   canManage?: boolean;
 }
@@ -37,9 +39,20 @@ const STAGGER = ["stagger-0", "stagger-1", "stagger-2", "stagger-3", "stagger-4"
 const FIELD_CLASSES =
   "transition-colors duration-200 ease-out hover:border-border-strong focus:border-[var(--color-brand-blue)]";
 
+/** Flags a current prescription, including one written before the allergy was recorded. */
+function ConflictNote({ conflicts }: { conflicts: string[] }) {
+  if (conflicts.length === 0) return null;
+  return (
+    <p className="mt-0.5 flex items-start gap-1 text-xs font-medium text-error-text">
+      <TriangleAlert className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      Check against: {conflicts.join(", ")}
+    </p>
+  );
+}
+
 /** Medications and products prescribed to a patient — the "meds, products" arm of the record. */
 export function PatientPrescriptionsPanel({
-  patientId,
+  patient,
   prescriptions,
   canManage,
 }: PatientPrescriptionsPanelProps) {
@@ -51,13 +64,15 @@ export function PatientPrescriptionsPanel({
    * wants a read-only copy of the panel needs.
    */
   const can = useCan();
-  const mayManage = canManage ?? can("clinical.manage");
+  const mayManage = canManage ?? can("prescriptions.manage");
   const router = useRouter();
   const [adding, setAdding] = useState(false);
   const timeZone = useClinicTimeZone();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+  /** Allergies the server stopped this prescription for, waiting on a decision. */
+  const [conflicts, setConflicts] = useState<string[]>([]);
 
   const [medication, setMedication] = useState("");
   const [dosage, setDosage] = useState("");
@@ -70,19 +85,28 @@ export function PatientPrescriptionsPanel({
     setQuantity("");
     setInstructions("");
     setError(null);
+    setConflicts([]);
   }
 
-  async function handleAdd(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function save(confirmedAllergies: string[] = []) {
     if (busy) return;
     setBusy(true);
     setError(null);
-    const result = await addPrescription({ patientId, medication, dosage, quantity, instructions });
+    const result = await addPrescription({
+      patientId: patient.id,
+      medication,
+      dosage,
+      quantity,
+      instructions,
+      confirmedAllergies,
+    });
     setBusy(false);
     if (result.ok) {
       resetForm();
       setAdding(false);
       router.refresh();
+    } else if (result.allergyConflicts?.length) {
+      setConflicts(result.allergyConflicts);
     } else {
       setError(result.error ?? "Couldn't save that prescription.");
     }
@@ -123,14 +147,21 @@ export function PatientPrescriptionsPanel({
 
       {adding && mayManage && (
         <form
-          onSubmit={handleAdd}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void save();
+          }}
           className="animate-scale-in flex flex-col gap-3 rounded-[var(--radius-lg)] border border-border bg-surface-muted/50 p-4"
         >
+          <MedicalAlerts patient={patient} />
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <Input
               label="Medication or product"
               value={medication}
-              onChange={(e) => setMedication(e.target.value)}
+              onChange={(e) => {
+                setMedication(e.target.value);
+                setConflicts([]);
+              }}
               placeholder="Amoxicillin"
               required
               className={FIELD_CLASSES}
@@ -167,14 +198,48 @@ export function PatientPrescriptionsPanel({
               {error}
             </p>
           )}
-          <Button
-            type="submit"
-            disabled={busy}
-            className="min-h-11 self-start transition-all duration-200 ease-out hover:shadow-card-hover active:scale-[0.98] motion-reduce:active:scale-100"
-          >
-            {busy && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />}
-            {busy ? "Saving…" : "Save prescription"}
-          </Button>
+          {conflicts.length > 0 ? (
+            <div
+              role="alert"
+              className="animate-rise-in flex flex-col gap-3 rounded-[var(--radius-md)] border border-error/40 bg-error-bg p-3"
+            >
+              <p className="flex items-start gap-2 text-sm font-medium text-error-text">
+                <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>
+                  {medication.trim()} may not be safe for this patient. On file: {conflicts.join(", ")}.
+                </span>
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="min-h-11"
+                  onClick={() => setConflicts([])}
+                  disabled={busy}
+                >
+                  Go back
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  className="min-h-11"
+                  onClick={() => void save(conflicts)}
+                  disabled={busy}
+                >
+                  {busy ? "Saving…" : "Prescribe anyway"}
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <Button
+              type="submit"
+              disabled={busy}
+              className="min-h-11 self-start transition-all duration-200 ease-out hover:shadow-card-hover active:scale-[0.98] motion-reduce:active:scale-100"
+            >
+              {busy && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />}
+              {busy ? "Saving…" : "Save prescription"}
+            </Button>
+          )}
         </form>
       )}
 
@@ -208,6 +273,9 @@ export function PatientPrescriptionsPanel({
                   {rx.prescriber?.name ? `${rx.prescriber.name} · ` : ""}
                   {formatClinicDate(rx.prescribedAt, timeZone)}
                 </p>
+                {rx.status === "ACTIVE" && (
+                  <ConflictNote conflicts={allergyConflicts(rx.medication, patient.medicalAlerts)} />
+                )}
               </div>
               <Badge tone={STATUS_TONE[rx.status]} className="shrink-0">
                 {STATUS_LABEL[rx.status]}

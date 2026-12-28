@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 
 import { requireRole } from "@/lib/auth/authorize";
 import { prisma } from "@/lib/prisma";
-import { createAppointment, hasOverlappingAppointment } from "@/lib/data/appointments";
+import { createAppointment, moveAppointmentTo } from "@/lib/data/appointments";
 import { getProviderById } from "@/lib/data/providers";
 import { getPatientForUser } from "@/lib/data/patients";
 import { writeAuditLog } from "@/lib/auth/audit-log";
@@ -43,10 +43,6 @@ export async function bookPatientAppointment(params: {
 
     const startTime = new Date(params.startTime);
     const endTime = new Date(params.endTime);
-    if (await hasOverlappingAppointment(session.user.organizationId, provider.id, startTime, endTime)) {
-      return { ok: false, error: "That time is no longer available. Please pick another slot." };
-    }
-
     const appointment = await createAppointment({
       organizationId: session.user.organizationId,
       patientId: patient.id,
@@ -55,6 +51,9 @@ export async function bookPatientAppointment(params: {
       startTime,
       endTime,
     });
+    if (!appointment) {
+      return { ok: false, error: "That time is no longer available. Please pick another slot." };
+    }
 
     await writeAuditLog({
       organizationId: session.user.organizationId,
@@ -137,26 +136,17 @@ export async function reschedulePatientAppointment(params: {
       return { ok: false, error: "Pick a time in the future." };
     }
 
-    // Exclude this appointment from the clash check, or it collides with itself.
-    const clash = await prisma.appointment.findFirst({
-      where: {
-        organizationId: session.user.organizationId,
-        providerId: appointment.providerId,
-        id: { not: appointment.id },
-        status: { not: "CANCELLED" },
-        startTime: { lt: endTime },
-        endTime: { gt: startTime },
-      },
-      select: { id: true },
-    });
-    if (clash) return { ok: false, error: "That time is no longer available. Please pick another slot." };
-
-    await prisma.appointment.update({
-      where: { id: appointment.id },
+    const moved = await moveAppointmentTo({
+      organizationId: session.user.organizationId,
+      appointmentId: appointment.id,
+      providerId: appointment.providerId,
+      startTime,
+      endTime,
       // Back to SCHEDULED: a previously confirmed visit needs re-confirming
       // by the practice once the patient moves it.
-      data: { startTime, endTime, status: "SCHEDULED" },
+      status: "SCHEDULED",
     });
+    if (!moved) return { ok: false, error: "That time is no longer available. Please pick another slot." };
 
     await writeAuditLog({
       organizationId: session.user.organizationId,

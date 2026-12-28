@@ -1,4 +1,15 @@
 import { z } from "zod";
+import { entriesError, parseEntries } from "@/lib/medical-history";
+
+/** A one-per-line text box, parsed into a list. */
+const medicalList = z
+  .string()
+  .optional()
+  .transform((text) => parseEntries(text ?? ""))
+  .superRefine((entries, ctx) => {
+    const message = entriesError(entries);
+    if (message) ctx.addIssue({ code: "custom", message });
+  });
 
 /**
  * Validation schema for the Receptionist portal's patient registration form.
@@ -77,9 +88,22 @@ export const patientRegistrationSchema = z.object({
     .max(80, "Insurance plan name is too long.")
     .optional()
     .transform((v) => (v ? v : undefined)),
+  /*
+   * Optional so a booking taken over the phone isn't blocked on them, but
+   * leaving allergies blank is not the same as having none: unless one is
+   * listed or "No known allergies" is ticked, the record shows them as not
+   * recorded until someone asks.
+   */
+  medicalAlerts: medicalList,
+  conditions: medicalList,
+  medications: medicalList,
+  noKnownAllergies: z.boolean().optional().default(false),
 });
 
 export type PatientRegistrationInput = z.infer<typeof patientRegistrationSchema>;
+
+/** What the form holds while it's being filled in: every field present, text still text. */
+export type PatientRegistrationFormValues = Required<z.input<typeof patientRegistrationSchema>>;
 
 /** Flattened field-level error messages, keyed by field name. */
 export type PatientRegistrationErrors = Partial<

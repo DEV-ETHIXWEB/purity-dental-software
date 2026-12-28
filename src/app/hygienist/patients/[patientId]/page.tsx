@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Card, CardContent } from "@/components/ui/Card";
-import { Badge } from "@/components/ui/Badge";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/Tabs";
 import { PatientProfileHeader } from "@/components/dentist/PatientProfileHeader";
 import { ContactDetailsCard } from "@/components/dentist/ContactDetailsCard";
 import { BillingDetailsCard } from "@/components/dentist/BillingDetailsCard";
+import { MedicalHistorySection } from "@/components/dentist/MedicalHistorySection";
 import { TreatmentPlanTable } from "@/components/dentist/TreatmentPlanTable";
 import { PerioChartCard } from "@/components/dentist/PerioChartCard";
 import { ToothChart } from "@/components/dentist/ToothChart";
@@ -58,20 +58,7 @@ export default async function HygienistPatientProfilePage({
             <ContactDetailsCard patient={patient} canEdit />
             <BillingDetailsCard patient={patient} canEdit />
             <section className="p-4">
-              <h3 className="text-[15px] font-semibold tracking-tight text-text-primary">Medical History</h3>
-              <div className="mt-3">
-                {patient.medicalAlerts.length > 0 ? (
-                  <div className="flex flex-wrap gap-2">
-                    {patient.medicalAlerts.map((alert) => (
-                      <Badge key={alert} tone="error">
-                        {alert}
-                      </Badge>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-sm text-text-secondary">No known alerts on file.</p>
-                )}
-              </div>
+              <MedicalHistorySection patient={patient} />
             </section>
           </Card>
         </div>
@@ -98,7 +85,7 @@ export default async function HygienistPatientProfilePage({
                 <TabsContent value="documents">
                   <div className="flex flex-col gap-8">
                     <PatientDocumentsPanel patientId={patient.id} documents={records.documents} />
-                    <PatientPrescriptionsPanel patientId={patient.id} prescriptions={records.prescriptions} />
+                    <PatientPrescriptionsPanel patient={patient} prescriptions={records.prescriptions} />
                     <PatientConsentFormsPanel patientId={patient.id} forms={records.consentForms} />
                   </div>
                 </TabsContent>

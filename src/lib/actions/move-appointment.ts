@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/auth/authorize";
+import { moveAppointmentTo } from "@/lib/data/appointments";
 import { getProviderById } from "@/lib/data/providers";
 import { writeAuditLog } from "@/lib/auth/audit-log";
 
@@ -80,24 +81,14 @@ export async function moveAppointment(params: {
       return { ok: true }; // Dropped back where it started.
     }
 
-    // Excludes itself, or the appointment always clashes with its own row.
-    const clash = await prisma.appointment.findFirst({
-      where: {
-        organizationId,
-        providerId,
-        id: { not: appointment.id },
-        status: { not: "CANCELLED" },
-        startTime: { lt: endTime },
-        endTime: { gt: startTime },
-      },
-      select: { id: true },
+    const moved = await moveAppointmentTo({
+      organizationId,
+      appointmentId: appointment.id,
+      providerId,
+      startTime,
+      endTime,
     });
-    if (clash) return { ok: false, error: "That slot overlaps another appointment." };
-
-    await prisma.appointment.update({
-      where: { id: appointment.id },
-      data: { startTime, endTime, providerId },
-    });
+    if (!moved) return { ok: false, error: "That slot overlaps another appointment." };
 
     await writeAuditLog({
       organizationId,

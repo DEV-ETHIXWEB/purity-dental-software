@@ -5,14 +5,17 @@ import { requireRole, requirePermission } from "@/lib/auth/authorize";
 import { prisma } from "@/lib/prisma";
 import { getPatientById, getPatientForUser } from "@/lib/data/patients";
 import { writeAuditLog } from "@/lib/auth/audit-log";
+import { allergyConflicts } from "@/lib/drug-allergy";
 import type { DocumentKind } from "@/generated/prisma/client";
 
 /**
  * Writes for patient documents, prescriptions and consent forms.
  *
- * Permissions follow the same legend as `update-patient.ts`: docs and
- * prescriptions are a field group all three staff roles can enter, so
- * Dentist / Hygienist / Receptionist all pass. Signing a consent form is the
+ * Permissions follow the same legend as `update-patient.ts`: documents and
+ * consent forms are a field group all three staff roles can enter, so
+ * Dentist / Hygienist / Receptionist all pass. Prescriptions are not — the
+ * legend grouped them in, but that let the front desk prescribe, so they have
+ * their own permission that only dentists hold by default. Signing a consent form is the
  * patient's own act and is restricted to the PATIENT role, checked against
  * their own record — never a patientId supplied by the caller.
  */
@@ -100,16 +103,17 @@ export async function uploadPatientDocument(formData: FormData): Promise<ActionR
   }
 }
 
+/** Takes a document off the record. The file itself is kept — see `Document.removedAt`. */
 export async function deletePatientDocument(documentId: string): Promise<ActionResult> {
   try {
     const session = await requirePermission("clinical.manage");
     const existing = await prisma.document.findFirst({
-      where: { id: documentId, organizationId: session.user.organizationId },
+      where: { id: documentId, organizationId: session.user.organizationId, removedAt: null },
       select: { id: true, patientId: true, title: true },
     });
     if (!existing) return { ok: false, error: "Document not found." };
 
-    await prisma.document.delete({ where: { id: existing.id } });
+    await prisma.document.update({ where: { id: existing.id }, data: { removedAt: new Date() } });
     await writeAuditLog({
       organizationId: session.user.organizationId,
       actorUserId: session.user.id,
@@ -126,15 +130,23 @@ export async function deletePatientDocument(documentId: string): Promise<ActionR
   }
 }
 
+/**
+ * Writes a prescription, unless it looks like it conflicts with an allergy on
+ * file: then nothing is saved and `allergyConflicts` says which ones. Sending
+ * those same entries back as `confirmedAllergies` saves it. Naming them,
+ * rather than a bare "yes", means an allergy added while the form was open
+ * still stops the prescription.
+ */
 export async function addPrescription(input: {
   patientId: string;
   medication: string;
   dosage: string;
   quantity?: string;
   instructions?: string;
-}): Promise<ActionResult> {
+  confirmedAllergies?: string[];
+}): Promise<ActionResult & { allergyConflicts?: string[] }> {
   try {
-    const session = await requirePermission("clinical.manage");
+    const session = await requirePermission("prescriptions.manage");
     const patient = await getPatientById(session.user.organizationId, input.patientId);
     if (!patient) return { ok: false, error: "Patient not found." };
 
@@ -142,6 +154,12 @@ export async function addPrescription(input: {
     const dosage = input.dosage.trim();
     if (!medication) return { ok: false, error: "Enter the medication or product." };
     if (!dosage) return { ok: false, error: "Enter a dosage." };
+
+    const conflicts = allergyConflicts(medication, patient.medicalAlerts);
+    const confirmed = input.confirmedAllergies ?? [];
+    if (!conflicts.every((c) => confirmed.includes(c))) {
+      return { ok: false, allergyConflicts: conflicts };
+    }
 
     const created = await prisma.prescription.create({
       data: {
@@ -159,10 +177,14 @@ export async function addPrescription(input: {
     await writeAuditLog({
       organizationId: session.user.organizationId,
       actorUserId: session.user.id,
-      action: "prescription.create",
+      action: conflicts.length > 0 ? "prescription.create_despite_allergy" : "prescription.create",
       resourceType: "Prescription",
       resourceId: created.id,
-      metadata: { patientId: input.patientId, medication },
+      metadata: {
+        patientId: input.patientId,
+        medication,
+        ...(conflicts.length > 0 ? { confirmedAllergies: conflicts } : {}),
+      },
     });
 
     revalidatePatient(input.patientId);
@@ -177,7 +199,7 @@ export async function setPrescriptionStatus(
   status: "ACTIVE" | "COMPLETED" | "CANCELLED",
 ): Promise<ActionResult> {
   try {
-    const session = await requirePermission("clinical.manage");
+    const session = await requirePermission("prescriptions.manage");
     const existing = await prisma.prescription.findFirst({
       where: { id: prescriptionId, organizationId: session.user.organizationId },
       select: { id: true, patientId: true },

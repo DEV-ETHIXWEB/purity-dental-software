@@ -44,7 +44,7 @@ export async function GET(
   if (!where) return NextResponse.json({ error: "Not found." }, { status: 404 });
 
   const document = await prisma.document.findFirst({
-    where,
+    where: { ...where, removedAt: null },
     select: { data: true, mimeType: true, fileName: true },
   });
   if (!document) return NextResponse.json({ error: "Not found." }, { status: 404 });

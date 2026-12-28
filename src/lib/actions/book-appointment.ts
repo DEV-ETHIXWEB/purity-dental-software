@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { requirePermission } from "@/lib/auth/authorize";
-import { createAppointment, hasOverlappingAppointment } from "@/lib/data/appointments";
+import { createAppointment } from "@/lib/data/appointments";
 import { getPatientById } from "@/lib/data/patients";
 import { getProviderById } from "@/lib/data/providers";
 import { writeAuditLog } from "@/lib/auth/audit-log";
@@ -64,10 +64,6 @@ export async function bookAppointment(params: {
     }
     const endTime = new Date(startTime.getTime() + minutes * 60_000);
 
-    if (await hasOverlappingAppointment(organizationId, provider.id, startTime, endTime)) {
-      return { ok: false, error: `${provider.name} already has an appointment at that time.` };
-    }
-
     const appointment = await createAppointment({
       organizationId,
       patientId: patient.id,
@@ -76,6 +72,9 @@ export async function bookAppointment(params: {
       startTime,
       endTime,
     });
+    if (!appointment) {
+      return { ok: false, error: `${provider.name} already has an appointment at that time.` };
+    }
 
     await writeAuditLog({
       organizationId,

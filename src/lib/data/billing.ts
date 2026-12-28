@@ -249,6 +249,7 @@ export async function createInvoiceFromTreatment(params: {
   providerId?: string;
   lineItems: TreatmentLineItemInput[];
   notes?: string;
+  submissionId?: string;
 }): Promise<Invoice> {
   const subtotalCents = params.lineItems.reduce((sum, li) => sum + li.quantity * li.unitPriceCents, 0);
   const issuedAt = new Date();
@@ -270,6 +271,7 @@ export async function createInvoiceFromTreatment(params: {
         organizationId: params.organizationId,
         patientId: params.patientId,
         providerId: params.providerId,
+        submissionId: params.submissionId,
         status: "PENDING",
         issuedAt,
         dueAt,

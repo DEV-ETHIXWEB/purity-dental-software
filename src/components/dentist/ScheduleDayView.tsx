@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { TriangleAlert } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
 import { Badge, type BadgeTone } from "@/components/ui/Badge";
 import { cn } from "@/lib/cn";
@@ -207,7 +208,10 @@ export function ScheduleDayView({
                         }
                         onDragEnd={() => setDragHour(null)}
                         className={cn(
-                          "group/appt flex min-w-0 items-center justify-between gap-3 rounded-[var(--radius-md)] border border-l-[3px] border-border bg-surface-muted px-3 py-2",
+                          // Wraps rather than squeezes: the name keeps at least
+                          // `basis-40`, and the status drops below it when a
+                          // phone or a narrow column can't fit both.
+                          "group/appt flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-[var(--radius-md)] border border-l-[3px] border-border bg-surface-muted px-3 py-2",
                           onMoveAppointment && !busy && "cursor-grab active:cursor-grabbing",
                           "transition-all duration-200 ease-out hover:-translate-y-0.5 hover:border-border-strong hover:bg-surface hover:shadow-card motion-reduce:hover:translate-y-0",
                           STATUS_ACCENT[appt.status],
@@ -215,7 +219,7 @@ export function ScheduleDayView({
                             "bg-warning-bg/50 ring-1 ring-[var(--color-warning)]/35",
                         )}
                       >
-                        <div className="flex min-w-0 items-center gap-3">
+                        <div className="flex min-w-0 flex-1 basis-40 items-center gap-3">
                           {patient && (
                             <Avatar
                               name={patientFullName(patient)}
@@ -225,13 +229,21 @@ export function ScheduleDayView({
                             />
                           )}
                           <div className="min-w-0">
-                            <p className="truncate text-sm font-medium text-text-primary">
+                            {/* Never truncated: who the visit is for is the one thing
+                                this row can't afford to cut short. */}
+                            <p className="text-sm font-medium text-text-primary [overflow-wrap:anywhere]">
                               {patient ? patientFullName(patient) : "Unknown patient"}
                             </p>
                             <p className="truncate text-xs text-text-secondary">{appt.procedureType}</p>
+                            {patient && patient.medicalAlerts.length > 0 && (
+                              <p className="mt-0.5 flex items-start gap-1 text-xs font-medium text-error-text">
+                                <TriangleAlert className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                <span className="[overflow-wrap:anywhere]">{patient.medicalAlerts.join(", ")}</span>
+                              </p>
+                            )}
                           </div>
                         </div>
-                        <div className="flex shrink-0 items-center gap-2">
+                        <div className="flex min-w-0 flex-wrap items-center gap-2">
                           <Badge tone={isUnresolvedPastVisit(appt) ? "warning" : STATUS_TONE[appt.status]}>
                             {displayStatusLabel(appt, STATUS_LABEL)}
                           </Badge>

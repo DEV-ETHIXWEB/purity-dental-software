@@ -36,6 +36,7 @@ const DOCUMENT_LIST_SELECT = {
   uploadedAt: true,
   createdAt: true,
   updatedAt: true,
+  removedAt: true,
   uploadedBy: { select: { name: true } },
 } as const;
 
@@ -44,7 +45,7 @@ export async function listDocuments(
   patientId: string,
 ): Promise<DocumentSummary[]> {
   return prisma.document.findMany({
-    where: { organizationId, patientId },
+    where: { organizationId, patientId, removedAt: null },
     select: DOCUMENT_LIST_SELECT,
     orderBy: { uploadedAt: "desc" },
   });
@@ -57,7 +58,7 @@ export async function getDocumentFile(
   documentId: string,
 ): Promise<Pick<Document, "data" | "mimeType" | "fileName"> | null> {
   return prisma.document.findFirst({
-    where: { id: documentId, organizationId, patientId },
+    where: { id: documentId, organizationId, patientId, removedAt: null },
     select: { data: true, mimeType: true, fileName: true },
   });
 }

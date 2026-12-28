@@ -44,9 +44,25 @@ export async function sendRecallReminder(patientId: string): Promise<SendRecallR
 
     const patient = await prisma.patient.findFirst({
       where: { id: patientId, organizationId },
-      select: { id: true, firstName: true, recallStatus: true, canMessageCareTeam: true },
+      select: {
+        id: true,
+        firstName: true,
+        phone: true,
+        recallStatus: true,
+        canMessageCareTeam: true,
+        user: { select: { isActive: true } },
+      },
     });
     if (!patient) return { ok: false, error: "That patient is no longer in this practice." };
+
+    // The reminder only exists in the patient portal. Saving one for someone
+    // who can't sign in would mark them "Reminded" while nobody was told.
+    if (!patient.user?.isActive) {
+      return {
+        ok: false,
+        error: `${patient.firstName} has no Purity login, so a message wouldn't reach them. Please call ${patient.phone ?? "them"}.`,
+      };
+    }
 
     const recent = await prisma.auditLog.findFirst({
       where: {

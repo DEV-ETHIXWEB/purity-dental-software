@@ -308,6 +308,12 @@ model Patient {
 
   // Clinical snapshot fields shown on dashboard/profile cards.
   medicalAlerts   String[] @default([]) // e.g. "Penicillin allergy", "Sensitive gums"
+  conditions      String[] @default([]) // e.g. "Type 2 diabetes"
+  medications     String[] @default([]) // what they take, not what we prescribe — see Prescription
+  /// When someone last confirmed the three lists above with the patient.
+  /// An empty `medicalAlerts` is ambiguous without it: set means "asked, no
+  /// known allergies", null means nobody has asked yet.
+  medicalReviewedAt DateTime?
   lastCleaningAt  DateTime?
   recallStatus    String?   // e.g. "Due in 2 weeks", "Overdue"
   nextApptAt      DateTime?
@@ -432,6 +438,9 @@ model Invoice {
   /// invoiceSeq}") — race-safe under concurrent creates, unlike a
   /// count()-based scheme. See `invoiceNumber()` in src/lib/data/billing.ts.
   invoiceSeq     Int           @default(autoincrement())
+  /// Made by the form that raised the invoice, one per submission, so the
+  /// same submission arriving twice can't bill the patient twice.
+  submissionId   String?       @unique
   organizationId String
   patientId      String
   /// The dentist/hygienist who performed the billed treatment ("Treating
@@ -616,6 +625,9 @@ model Document {
   data           Bytes
   uploadedById   String?
   uploadedAt     DateTime     @default(now())
+  /// Set when staff remove a document. The row and its bytes stay: these are
+  /// clinical records, so "remove" hides them rather than destroying them.
+  removedAt      DateTime?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

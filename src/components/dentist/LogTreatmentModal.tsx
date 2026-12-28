@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
+import { MedicalAlerts, type PatientAlerts } from "@/components/dentist/MedicalAlerts";
 import { formatCentsAsCurrency } from "@/lib/billing-format";
 
 interface ProcedureOption {
@@ -24,6 +25,7 @@ export interface LogTreatmentModalProps {
   open: boolean;
   onClose: () => void;
   patientName: string;
+  patient: PatientAlerts;
   onSendToBilling: (selected: ProcedureOption[], notes: string) => void | Promise<void>;
 }
 
@@ -31,6 +33,7 @@ export function LogTreatmentModal({
   open,
   onClose,
   patientName,
+  patient,
   onSendToBilling,
 }: LogTreatmentModalProps) {
   const [checked, setChecked] = useState<Record<string, boolean>>({});
@@ -81,6 +84,7 @@ export function LogTreatmentModal({
         </>
       }
     >
+      <MedicalAlerts patient={patient} className="mb-4" />
       <fieldset className="flex flex-col gap-3">
         <legend className="mb-1 text-sm font-medium text-text-primary">
           Procedures performed

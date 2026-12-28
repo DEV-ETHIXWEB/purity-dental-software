@@ -37,7 +37,11 @@ export function ProvidersManager({ providers }: ProvidersManagerProps) {
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [tempPassword, setTempPassword] = useState<{ email: string; password: string } | null>(null);
+  const [tempPassword, setTempPassword] = useState<{
+    email: string;
+    password: string;
+    prescribingOff: boolean;
+  } | null>(null);
   const [copied, setCopied] = useState(false);
 
   const [name, setName] = useState("");
@@ -57,7 +61,11 @@ export function ProvidersManager({ providers }: ProvidersManagerProps) {
     const result = await createProvider({ name, email, role });
     setBusy(false);
     if (result.ok) {
-      setTempPassword({ email: email.trim().toLowerCase(), password: result.temporaryPassword ?? "" });
+      setTempPassword({
+        email: email.trim().toLowerCase(),
+        password: result.temporaryPassword ?? "",
+        prescribingOff: result.prescribingOff ?? false,
+      });
       setName("");
       setEmail("");
       setRole("DENTIST");
@@ -125,6 +133,12 @@ export function ProvidersManager({ providers }: ProvidersManagerProps) {
             Give <strong className="text-text-primary">{tempPassword.email}</strong> this one-time
             password. It won&apos;t be shown again — they can change it from Settings.
           </p>
+          {tempPassword.prescribingOff && (
+            <p className="text-sm text-text-secondary">
+              They can&apos;t prescribe until an admin turns on{" "}
+              <strong className="text-text-primary">Prescribe</strong> for them in Admin &gt; Staff.
+            </p>
+          )}
           <div className="flex flex-wrap items-center gap-2">
             <code className="rounded-[var(--radius-md)] border border-border bg-surface px-3 py-2 font-mono text-sm text-text-primary">
               {tempPassword.password}

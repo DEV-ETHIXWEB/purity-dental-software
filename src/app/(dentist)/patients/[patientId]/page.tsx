@@ -2,11 +2,11 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { ArrowRight } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/Card";
-import { Badge } from "@/components/ui/Badge";
 import { Tabs, TabsList, TabsTrigger, TabsContent, TabLink } from "@/components/ui/Tabs";
 import { PatientProfileHeader } from "@/components/dentist/PatientProfileHeader";
 import { ContactDetailsCard } from "@/components/dentist/ContactDetailsCard";
 import { BillingDetailsCard } from "@/components/dentist/BillingDetailsCard";
+import { MedicalHistorySection } from "@/components/dentist/MedicalHistorySection";
 import { TreatmentPlanTable } from "@/components/dentist/TreatmentPlanTable";
 import { PerioChartCard } from "@/components/dentist/PerioChartCard";
 import { ToothChart } from "@/components/dentist/ToothChart";
@@ -51,36 +51,6 @@ export default async function PatientProfilePage({
     patientRecords(session.user.organizationId, patient.id),
   ]);
 
-  const medicalHistory = (
-    <>
-      {patient.medicalAlerts.length > 0 ? (
-        <div className="flex flex-wrap gap-2">
-          {patient.medicalAlerts.map((alert) => (
-            <Badge
-              key={alert}
-              tone="error"
-              className="transition-transform duration-200 ease-out hover:-translate-y-0.5 motion-reduce:hover:translate-y-0"
-            >
-              {alert}
-            </Badge>
-          ))}
-        </div>
-      ) : (
-        <p className="text-sm text-text-secondary">No known alerts on file.</p>
-      )}
-      {/*
-       * The Figma reference also lists Conditions and Medications here.
-       * `Patient` records neither — there are no such columns — so rather
-       * than invent "Hypertension / Amoxicillin 500mg" this says what the
-       * record actually holds. Add the fields and this panel can grow.
-       */}
-      <p className="mt-4 text-xs leading-relaxed text-text-secondary">
-        Conditions and medications aren&apos;t recorded on the patient record yet — allergies and
-        alerts above are what&apos;s on file.
-      </p>
-    </>
-  );
-
   return (
     <div className="flex flex-col gap-6">
       {/*
@@ -111,9 +81,8 @@ export default async function PatientProfilePage({
                 a handpiece, side by side, each linking through to its tab. */}
             <TabsContent value="overview" className="min-h-72">
               <div className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-5">
-                <section className="animate-rise-in stagger-1 flex flex-col gap-3 md:col-span-2 xl:col-span-1">
-                  <h3 className={PANEL_HEADING}>Medical History</h3>
-                  <div>{medicalHistory}</div>
+                <section className="animate-rise-in stagger-1 md:col-span-2 xl:col-span-1">
+                  <MedicalHistorySection patient={patient} />
                 </section>
 
                 <section className="animate-rise-in stagger-2 flex flex-col gap-3 xl:col-span-2">
@@ -159,7 +128,9 @@ export default async function PatientProfilePage({
             </TabsContent>
 
             <TabsContent value="medical-history" className="min-h-72">
-              <div className="max-w-xl">{medicalHistory}</div>
+              <div className="max-w-xl">
+                <MedicalHistorySection patient={patient} />
+              </div>
             </TabsContent>
 
             <TabsContent value="treatment-plan" className="min-h-72">
@@ -173,7 +144,7 @@ export default async function PatientProfilePage({
             <TabsContent value="documents" className="min-h-72">
               <div className="flex flex-col gap-8">
                 <PatientDocumentsPanel patientId={patient.id} documents={records.documents} />
-                <PatientPrescriptionsPanel patientId={patient.id} prescriptions={records.prescriptions} />
+                <PatientPrescriptionsPanel patient={patient} prescriptions={records.prescriptions} />
                 <PatientConsentFormsPanel patientId={patient.id} forms={records.consentForms} />
               </div>
             </TabsContent>

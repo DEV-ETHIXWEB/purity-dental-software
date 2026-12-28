@@ -8,7 +8,6 @@ import { ConversationList } from "@/components/hygienist/ConversationList";
 import { MessageThread } from "@/components/hygienist/MessageThread";
 import { RecallAlertModal } from "@/components/hygienist/RecallAlertModal";
 import { sendPatientMessage } from "@/lib/actions/send-message";
-import { patientFullName } from "@/lib/patient-format";
 import type { ConversationWithUnread } from "@/lib/data/messaging";
 import { cn } from "@/lib/cn";
 
@@ -20,14 +19,20 @@ export interface MessagesViewProps {
 /**
  * Client-side conversation list + thread orchestrator, backed by real
  * `Conversation`/`Message` rows (see `src/lib/data/messaging.ts` and the
- * `sendPatientMessage` Server Action). Local `unreadCount` overrides are
- * still client-only (marking a thread "read" on open) — there's no
- * read-receipt table, so this just hides the badge for the rest of the
- * session rather than persisting read state.
+ * `sendPatientMessage` Server Action). Which threads have been opened is
+ * still client-only — there's no read-receipt table, so this just hides the
+ * badge for the rest of the session rather than persisting read state.
+ *
+ * The conversations themselves always come from props. They were copied into
+ * state once, so a message that had really been sent didn't appear in its
+ * thread until the page was reloaded.
  */
 export function MessagesView({ conversations: initialConversations, currentUserName }: MessagesViewProps) {
   const router = useRouter();
-  const [conversations, setConversations] = useState(initialConversations);
+  const [openedIds, setOpenedIds] = useState<ReadonlySet<string>>(new Set());
+  const conversations = initialConversations.map((c) =>
+    openedIds.has(c.id) ? { ...c, unreadCount: 0 } : c,
+  );
   const [selectedId, setSelectedId] = useState<string | null>(
     initialConversations[0]?.id ?? null,
   );
@@ -40,9 +45,7 @@ export function MessagesView({ conversations: initialConversations, currentUserN
   function handleSelect(conversationId: string) {
     setSelectedId(conversationId);
     setThreadOpenOnMobile(true);
-    setConversations((prev) =>
-      prev.map((c) => (c.id === conversationId ? { ...c, unreadCount: 0 } : c)),
-    );
+    setOpenedIds((prev) => new Set(prev).add(conversationId));
   }
 
   async function handleSend(body: string) {
@@ -106,7 +109,8 @@ export function MessagesView({ conversations: initialConversations, currentUserN
         <RecallAlertModal
           open={recallModalOpen}
           onClose={() => setRecallModalOpen(false)}
-          patientName={patientFullName(selectedPatient)}
+          patient={selectedPatient}
+          onSent={() => router.refresh()}
         />
       )}
     </Card>

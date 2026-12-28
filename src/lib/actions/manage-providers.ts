@@ -6,6 +6,7 @@ import { requirePermission } from "@/lib/auth/authorize";
 import { prisma } from "@/lib/prisma";
 import { hashPassword } from "@/lib/auth/password";
 import { writeAuditLog } from "@/lib/auth/audit-log";
+import { overridesForAssignedRole } from "@/lib/auth/staff-guard";
 import type { UserRole } from "@/generated/prisma/client";
 
 /**
@@ -36,7 +37,13 @@ export async function createProvider(input: {
   name: string;
   email: string;
   role: UserRole;
-}): Promise<ActionResult & { temporaryPassword?: string }> {
+}): Promise<
+  ActionResult & {
+    temporaryPassword?: string;
+    /** True when the account starts with prescribing off — see `overridesForAssignedRole`. */
+    prescribingOff?: boolean;
+  }
+> {
   try {
     const session = await requirePermission("providers.manage");
 
@@ -49,6 +56,7 @@ export async function createProvider(input: {
     const existing = await prisma.user.findUnique({ where: { email }, select: { id: true } });
     if (existing) return { ok: false, error: "An account already uses that email." };
 
+    const overrides = overridesForAssignedRole(session.user, input.role);
     const password = temporaryPassword();
     const created = await prisma.user.create({
       data: {
@@ -56,6 +64,7 @@ export async function createProvider(input: {
         name,
         email,
         role: input.role,
+        permissionOverrides: Object.keys(overrides).length > 0 ? overrides : undefined,
         passwordHash: await hashPassword(password),
       },
       select: { id: true },
@@ -71,7 +80,11 @@ export async function createProvider(input: {
     });
 
     revalidatePath("/receptionist/providers");
-    return { ok: true, temporaryPassword: password };
+    return {
+      ok: true,
+      temporaryPassword: password,
+      prescribingOff: overrides["prescriptions.manage"] === false,
+    };
   } catch {
     return { ok: false, error: "Couldn't add that clinician. Please try again." };
   }

@@ -10,7 +10,8 @@ import { writeAuditLog } from "@/lib/auth/audit-log";
  * flow diagram's explicit legend on the Hygienist/Dentist → Patients →
  * "Overview of data of patient" node:
  *   - Demographics / Medical history / Treatment plan: Dentist & Hygienist
- *     VIEW ONLY; Receptionist inputs this data.
+ *     VIEW ONLY; Receptionist inputs this data. (Medical history has since
+ *     departed from this: see `update-medical-history.ts`.)
  *   - Docs & prescriptions, Billing details (insurance/payment), Contact:
  *     all three staff roles can enter/edit.
  * Enforced here server-side (never UI-only) via `requireRole` — the UI also

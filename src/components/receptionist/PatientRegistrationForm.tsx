@@ -6,10 +6,12 @@ import { Loader2, CheckCircle2 } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
+import { MedicalHistoryFields } from "@/components/dentist/MedicalHistoryFields";
 import { cn } from "@/lib/cn";
 import { registerPatient } from "@/lib/actions/register-patient";
 import {
   patientRegistrationSchema,
+  type PatientRegistrationFormValues,
   type PatientRegistrationInput,
   type PatientRegistrationErrors,
 } from "@/lib/patient-registration-schema";
@@ -20,18 +22,7 @@ const SEX_OPTIONS: { value: PatientRegistrationInput["sex"]; label: string }[] =
   { value: "OTHER", label: "Other" },
 ];
 
-/**
- * The form's own state shape. A controlled text input always holds a string,
- * even for the two optional insurance fields — the schema is what turns a
- * blank into `undefined` at parse time, so the state type can't just be the
- * schema's output.
- */
-type RegistrationFormValues = Omit<PatientRegistrationInput, "insuranceProvider" | "insurancePlan"> & {
-  insuranceProvider: string;
-  insurancePlan: string;
-};
-
-const EMPTY_FORM: RegistrationFormValues = {
+const EMPTY_FORM: PatientRegistrationFormValues = {
   firstName: "",
   lastName: "",
   dateOfBirth: "",
@@ -40,6 +31,10 @@ const EMPTY_FORM: RegistrationFormValues = {
   email: "",
   insuranceProvider: "",
   insurancePlan: "",
+  medicalAlerts: "",
+  conditions: "",
+  medications: "",
+  noKnownAllergies: false,
 };
 
 /**
@@ -58,21 +53,27 @@ const EMPTY_FORM: RegistrationFormValues = {
 export function PatientRegistrationForm() {
   const router = useRouter();
   const formId = useId();
-  const [values, setValues] = useState<RegistrationFormValues>(EMPTY_FORM);
+  const [values, setValues] = useState<PatientRegistrationFormValues>(EMPTY_FORM);
   const [errors, setErrors] = useState<PatientRegistrationErrors>({});
   const [status, setStatus] = useState<"idle" | "submitting" | "success" | "error">("idle");
   const [submitError, setSubmitError] = useState<string | null>(null);
 
-  function setField<K extends keyof RegistrationFormValues>(field: K, value: RegistrationFormValues[K]) {
-    setValues((prev) => ({ ...prev, [field]: value }));
+  function setFields(change: Partial<PatientRegistrationFormValues>) {
+    setValues((prev) => ({ ...prev, ...change }));
     // Clear that field's error as soon as the person edits it again, rather
     // than making them resubmit to find out it's fixed.
     setErrors((prev) => {
-      if (!prev[field]) return prev;
       const next = { ...prev };
-      delete next[field];
+      for (const field of Object.keys(change)) delete next[field as keyof PatientRegistrationErrors];
       return next;
     });
+  }
+
+  function setField<K extends keyof PatientRegistrationFormValues>(
+    field: K,
+    value: PatientRegistrationFormValues[K],
+  ) {
+    setFields({ [field]: value });
   }
 
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
@@ -99,15 +100,11 @@ export function PatientRegistrationForm() {
     }
 
     setStatus("submitting");
-    const data = result.data;
 
     try {
+      // As typed, not as parsed: the action runs the same schema over it.
       const formPayload = new FormData();
-      for (const [key, value] of Object.entries(data)) {
-        // Insurance is optional and normalises to undefined when blank —
-        // omit the key entirely so the column stores NULL, not "undefined".
-        if (value !== undefined) formPayload.set(key, value);
-      }
+      for (const [key, value] of Object.entries(values)) formPayload.set(key, String(value));
 
       const actionResult = await registerPatient(formPayload);
 
@@ -229,6 +226,16 @@ export function PatientRegistrationForm() {
                 placeholder="patient@example.com"
               />
             </div>
+          </fieldset>
+
+          <fieldset className="flex flex-col gap-4" disabled={isSubmitting}>
+            <legend className="mb-1 text-sm font-semibold text-text-primary">
+              Medical history{" "}
+              <span className="font-normal text-text-secondary">
+                — not asked yet? Leave it blank and the record will say so
+              </span>
+            </legend>
+            <MedicalHistoryFields idPrefix={formId} values={values} onChange={setFields} errors={errors} />
           </fieldset>
 
           <fieldset className="flex flex-col gap-4" disabled={isSubmitting}>

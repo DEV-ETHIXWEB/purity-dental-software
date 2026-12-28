@@ -47,7 +47,7 @@ describe("role defaults", () => {
       ["book/move/resolve appointment", "schedule.manage", ["DENTIST", "HYGIENIST", "RECEPTIONIST"]],
       // set-patient-status, updatePatientContact, updatePatientBilling
       ["edit patient", "patients.manage", ["DENTIST", "HYGIENIST", "RECEPTIONIST"]],
-      // documents, prescriptions, consent forms (was [...STAFF])
+      // documents, consent forms (was [...STAFF]; prescriptions moved out, below)
       ["clinical records", "clinical.manage", ["DENTIST", "HYGIENIST", "RECEPTIONIST"]],
       // mark-invoice-paid staff branch
       ["record payment", "billing.recordPayment", ["DENTIST", "HYGIENIST", "RECEPTIONIST"]],
@@ -69,6 +69,14 @@ describe("role defaults", () => {
       // ADMIN holds everything, by construction.
       expect(roleHasByDefault("ADMIN", permission)).toBe(true);
     }
+  });
+
+  it("keeps prescribing to dentists — the one gate deliberately narrowed", () => {
+    // It used to ride on `clinical.manage`, which the front desk holds.
+    expect(roleHasByDefault("DENTIST", "prescriptions.manage")).toBe(true);
+    expect(roleHasByDefault("ADMIN", "prescriptions.manage")).toBe(true);
+    expect(roleHasByDefault("HYGIENIST", "prescriptions.manage")).toBe(false);
+    expect(roleHasByDefault("RECEPTIONIST", "prescriptions.manage")).toBe(false);
   });
 
   it("keeps the Team page with the front desk, and out of clinicians' hands", () => {

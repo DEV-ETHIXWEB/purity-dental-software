@@ -1,6 +1,6 @@
 import "server-only";
 import { prisma } from "@/lib/prisma";
-import type { Appointment, Patient, User } from "@/generated/prisma/client";
+import type { Appointment, AppointmentStatus, Patient, Prisma, User } from "@/generated/prisma/client";
 import {
   clinicDayKey,
   clinicStartOfDay,
@@ -97,54 +97,93 @@ export async function todaysPracticeAppointments(
   });
 }
 
-/**
- * Whether `providerId` already has a non-cancelled appointment overlapping
- * [startTime, endTime) — guards against silently double-booking a
- * clinician. Two ranges overlap iff each starts before the other ends.
- */
-export async function hasOverlappingAppointment(
-  organizationId: string,
-  providerId: string,
-  startTime: Date,
-  endTime: Date,
-): Promise<boolean> {
-  const conflict = await prisma.appointment.findFirst({
-    where: {
-      organizationId,
-      providerId,
-      status: { not: "CANCELLED" },
-      startTime: { lt: endTime },
-      endTime: { gt: startTime },
-    },
-    select: { id: true },
-  });
-  return conflict !== null;
+interface Slot {
+  organizationId: string;
+  providerId: string;
+  startTime: Date;
+  endTime: Date;
 }
 
 /**
- * Create a real Appointment row — backs the Schedule board's waitlist
- * drag-and-drop ("drop a patient onto the next open slot") and the Patient
- * portal's booking flow, replacing their previous client-state-only mutation.
+ * Runs `write` only if `slot` is free, and returns `null` if it isn't.
+ *
+ * The check and the write used to be separate queries, so two people booking
+ * the same slot at the same moment could both see it free and both save. The
+ * advisory lock makes bookings for one provider queue up behind each other
+ * (other providers are unaffected), and Postgres drops it when the
+ * transaction ends. Every write that puts an appointment on a provider's
+ * schedule has to go through here, or it can slip past the queue.
+ *
+ * Two ranges overlap iff each starts before the other ends.
  */
-export async function createAppointment(params: {
-  organizationId: string;
-  patientId: string;
-  providerId: string;
-  procedureType: string;
-  startTime: Date;
-  endTime: Date;
-}): Promise<AppointmentWithPatient> {
-  return prisma.appointment.create({
-    data: {
-      organizationId: params.organizationId,
-      patientId: params.patientId,
-      providerId: params.providerId,
-      procedureType: params.procedureType,
-      startTime: params.startTime,
-      endTime: params.endTime,
+async function writeIfSlotFree<T>(
+  slot: Slot,
+  movingAppointmentId: string | null,
+  write: (tx: Prisma.TransactionClient) => Promise<T>,
+): Promise<T | null> {
+  return prisma.$transaction(
+    async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${slot.providerId}, 0))`;
+
+      const conflict = await tx.appointment.findFirst({
+        where: {
+          organizationId: slot.organizationId,
+          providerId: slot.providerId,
+          status: { not: "CANCELLED" },
+          startTime: { lt: slot.endTime },
+          endTime: { gt: slot.startTime },
+          // An appointment being moved always overlaps its own old row.
+          ...(movingAppointmentId ? { id: { not: movingAppointmentId } } : {}),
+        },
+        select: { id: true },
+      });
+      return conflict ? null : write(tx);
     },
-    include: { patient: true },
-  });
+    // Long enough to wait out a queue on a busy morning rather than error.
+    { maxWait: 5_000, timeout: 10_000 },
+  );
+}
+
+/**
+ * Create a real Appointment row — backs the staff New Appointment window, the
+ * Schedule board's waitlist drag-and-drop and the Patient portal's booking
+ * flow. Returns `null` when the provider is already booked at that time.
+ */
+export async function createAppointment(
+  params: Slot & { patientId: string; procedureType: string },
+): Promise<AppointmentWithPatient | null> {
+  return writeIfSlotFree(params, null, (tx) =>
+    tx.appointment.create({
+      data: {
+        organizationId: params.organizationId,
+        patientId: params.patientId,
+        providerId: params.providerId,
+        procedureType: params.procedureType,
+        startTime: params.startTime,
+        endTime: params.endTime,
+      },
+      include: { patient: true },
+    }),
+  );
+}
+
+/** Move an existing appointment. False when the provider is already booked at that time. */
+export async function moveAppointmentTo(
+  params: Slot & { appointmentId: string; status?: AppointmentStatus },
+): Promise<boolean> {
+  const moved = await writeIfSlotFree(params, params.appointmentId, (tx) =>
+    tx.appointment.update({
+      where: { id: params.appointmentId, organizationId: params.organizationId },
+      data: {
+        startTime: params.startTime,
+        endTime: params.endTime,
+        providerId: params.providerId,
+        status: params.status,
+      },
+      select: { id: true },
+    }),
+  );
+  return moved !== null;
 }
 
 export interface TodaysVisitBreakdown {

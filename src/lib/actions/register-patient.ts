@@ -39,6 +39,10 @@ export async function registerPatient(
     email: String(formData.get("email") ?? ""),
     insuranceProvider: String(formData.get("insuranceProvider") ?? ""),
     insurancePlan: String(formData.get("insurancePlan") ?? ""),
+    medicalAlerts: String(formData.get("medicalAlerts") ?? ""),
+    conditions: String(formData.get("conditions") ?? ""),
+    medications: String(formData.get("medications") ?? ""),
+    noKnownAllergies: formData.get("noKnownAllergies") === "true",
   };
 
   const parsed = patientRegistrationSchema.safeParse(raw);
@@ -90,6 +94,12 @@ export async function registerPatient(
         email: data.email,
         insuranceProvider: data.insuranceProvider,
         insurancePlan: data.insurancePlan,
+        medicalAlerts: data.medicalAlerts,
+        conditions: data.conditions,
+        medications: data.medications,
+        // Null means "nobody asked", which is not "no allergies".
+        medicalReviewedAt:
+          data.medicalAlerts.length > 0 || data.noKnownAllergies ? new Date() : null,
       },
     });
 
