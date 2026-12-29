@@ -9,7 +9,12 @@ const sourceSans3 = Source_Sans_3({
   display: "swap",
 });
 
-const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
+/** Where link previews load their picture from. Vercel's own address stands in when none is set. */
+const APP_URL =
+  process.env.NEXT_PUBLIC_APP_URL ||
+  (process.env.VERCEL_PROJECT_PRODUCTION_URL
+    ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+    : "http://localhost:3000");
 const DESCRIPTION =
   "Scheduling, patient records, billing and messages for a dental practice and its patients.";
 

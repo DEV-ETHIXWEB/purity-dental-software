@@ -29,15 +29,10 @@ const envSchema = z.object({
   NODE_ENV: z
     .enum(["development", "production", "test"])
     .default("development"),
-  // Used to build absolute password-reset links (see
-  // src/lib/actions/password-reset.ts). `z.string().min(1)` rejects an
-  // empty string, not just a missing key, so a misconfigured build-time env
-  // (unset var substituted as "") fails fast here instead of silently
-  // producing a link with no origin.
-  NEXT_PUBLIC_APP_URL: z
-    .string()
-    .min(1)
-    .default("http://localhost:3000"),
+  // The address links in emails start with. Blank counts as not set, like
+  // everywhere else here: one empty box in a hosting dashboard must not stop
+  // the app from reading its other settings, the database's address included.
+  NEXT_PUBLIC_APP_URL: optionalString.transform((value) => value ?? "http://localhost:3000"),
   // Everything below is optional. Each feature checks its own values and
   // stays switched off, with the app still working, until they are set.
   /** e.g. smtps://user:password@smtp.example.com:465 */

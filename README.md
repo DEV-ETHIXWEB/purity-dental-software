@@ -36,7 +36,7 @@ npm run dev
 | `npm run typecheck` | Types |
 | `npm run lint` | Code rules |
 | `npm test` | The rules behind bookings, bills, permissions and dates |
-| `npm run test:e2e` | Pages, redirects and security headers with the database down, and with none set |
+| `npm run test:e2e` | Pages, redirects and security headers with the database down, and with every setting blank |
 | `npm run build && npm run test:flows` | Whole visits in a real browser: every role, every page at 4 screen sizes, payments, emails and attacks |
 
 `test:flows` makes its own database, `purity_flows`, with stand-ins for email and Stripe. It never touches yours. Put `FLOWS_BROWSER=webkit` (Safari's engine) or `FLOWS_BROWSER=firefox` in front to run it in another browser. It needs `openssl` and `pdftotext` on the computer.

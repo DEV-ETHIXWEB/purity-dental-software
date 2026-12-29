@@ -68,18 +68,14 @@ describe("getEnv", () => {
     expect(getEnv().NEXT_PUBLIC_APP_URL).toBe("http://localhost:3000");
   });
 
-  it(
-    "rejects an explicitly empty NEXT_PUBLIC_APP_URL rather than silently falling back " +
-      "(regression test: the old buggy `?? \"http://localhost:3000\"` pattern would have " +
-      "treated an empty string as present and let it through unchanged, since `??` only " +
-      "falls back on null/undefined, not on empty string)",
-    async () => {
-      process.env.DATABASE_URL = "postgresql://user:pass@localhost:5432/db";
-      process.env.NEXT_PUBLIC_APP_URL = "";
-      const { getEnv } = await freshEnv();
-      expect(() => getEnv()).toThrow(/NEXT_PUBLIC_APP_URL/);
-    },
-  );
+  it("a blank app address counts as not set, and leaves the database reachable", async () => {
+    process.env.DATABASE_URL = "postgresql://user:pass@localhost:5432/db";
+    process.env.NEXT_PUBLIC_APP_URL = "";
+    process.env.VERCEL_PROJECT_PRODUCTION_URL = "clinic.vercel.app";
+    const { appUrl, databaseUrl } = await freshEnv();
+    expect(databaseUrl()).toBe("postgresql://user:pass@localhost:5432/db");
+    expect(appUrl()).toBe("https://clinic.vercel.app");
+  });
 
   it("accepts an explicit non-empty NEXT_PUBLIC_APP_URL", async () => {
     process.env.DATABASE_URL = "postgresql://user:pass@localhost:5432/db";
