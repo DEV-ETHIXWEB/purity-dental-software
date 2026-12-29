@@ -12,7 +12,9 @@ import pg from "pg";
  */
 
 const ATTEMPTS = 3;
-const url = process.env.DIRECT_DATABASE_URL || process.env.DATABASE_URL;
+// The same order as in prisma.config.ts.
+const url =
+  process.env.DIRECT_DATABASE_URL || process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;
 
 function skip(reason) {
   console.warn(`\n[database] Not updated: ${reason}\n`);

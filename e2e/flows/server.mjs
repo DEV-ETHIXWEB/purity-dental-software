@@ -42,7 +42,7 @@ await admin.query(`CREATE DATABASE ${DATABASE}`);
 await admin.end();
 url.pathname = `/${DATABASE}`;
 
-const base = { ...process.env, DATABASE_URL: url.href, DIRECT_DATABASE_URL: "" };
+const base = { ...process.env, DATABASE_URL: url.href, DIRECT_DATABASE_URL: "", DATABASE_URL_UNPOOLED: "" };
 for (const args of [["prisma", "migrate", "deploy"], ["tsx", "prisma/seed.ts"]]) {
   const { status } = spawnSync("npx", args, { stdio: "inherit", env: { ...base, NODE_ENV: "development" } });
   if (status !== 0) process.exit(1);

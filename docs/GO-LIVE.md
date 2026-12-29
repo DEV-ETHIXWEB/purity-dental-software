@@ -13,6 +13,8 @@ These need a person, not code. Until they are done, use made-up patients only.
 
 ## 1. Database
 
+**Only want a demo with made-up patients?** Let Vercel make the database: open the project, then Storage, then Create Database, then Neon. Pick the free plan, connect it for Production only and leave the name prefix empty. If the project already has a `DATABASE_URL`, delete that first. Deploy again and go to step 4. Never put real patients in it: it has no BAA.
+
 Any hosted Postgres 16 or newer works. Neon is a good fit: its Scale plan is pay-as-you-go and includes a BAA you accept yourself.
 
 1. Create a project in the region closest to the practice.
@@ -29,7 +31,7 @@ In Vercel, open the project, then Settings, then Environment Variables. For each
 | Name | Value | Needed |
 | --- | --- | --- |
 | `DATABASE_URL` | The pooled database address | Yes |
-| `DIRECT_DATABASE_URL` | The direct database address | Yes, if the main one is pooled |
+| `DIRECT_DATABASE_URL` | The direct database address | Yes, if the main one is pooled. Not when Vercel made the database |
 | `NEXT_PUBLIC_APP_URL` | The address people open, such as `https://portal.example.com` | Yes |
 | `CRON_SECRET` | Long random text (see below) | Yes, for daily reminders |
 | `SMTP_URL` and `EMAIL_FROM` | See step 6 | For email |
